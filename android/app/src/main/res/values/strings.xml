@@ -3,4 +3,5 @@
     <string name="sc_audio">Audio</string>
     <string name="sc_commands">Commands</string>
     <string name="sc_screen">Screen</string>
+    <string name="widget_commands_desc">Run commands on your rig from the home screen</string>
 </resources>

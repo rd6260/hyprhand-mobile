@@ -11,6 +11,9 @@ class HostStore {
   final SharedPreferences _prefs;
   final FlutterSecureStorage _secure;
 
+  /// Called with the rig's url whenever its token is dropped.
+  void Function(String url)? onTokenCleared;
+
   List<RigHost> hosts() {
     try {
       return [
@@ -58,6 +61,7 @@ class HostStore {
   }
 
   Future<void> clearToken(RigHost h) async {
+    onTokenCleared?.call(h.url);
     try {
       await _secure.delete(key: 'token:${h.url}');
     } catch (_) {}

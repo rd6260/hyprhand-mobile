@@ -66,3 +66,8 @@ kotlin {
 flutter {
     source = "../.."
 }
+
+dependencies {
+    // RemoteViewsCompat: the widget's command grid on every Android version.
+    implementation("androidx.core:core-remoteviews:1.1.0")
+}

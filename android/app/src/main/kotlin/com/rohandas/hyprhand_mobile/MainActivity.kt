@@ -201,6 +201,17 @@ class MainActivity : FlutterActivity() {
                     "takeShare" -> takeShare(result)
                     "pickFiles" -> pickFiles(result)
                     "saveImage" -> saveImage(call.argument("bytes")!!, call.argument("name")!!, result)
+                    "widgetSession" -> {
+                        WidgetStore.save(this@MainActivity, call.argument("url")!!, call.argument("label")!!, call.argument("token")!!)
+                        CommandsWidget.refresh(this@MainActivity)
+                        result.success(null)
+                    }
+                    "widgetForget" -> {
+                        WidgetStore.forget(this@MainActivity, call.arguments as String)
+                        CommandsWidget.redraw(this@MainActivity)
+                        result.success(null)
+                    }
+                    "widgetRefresh" -> { CommandsWidget.refresh(this@MainActivity); result.success(null) }
                     else -> result.notImplemented()
                 }
             }

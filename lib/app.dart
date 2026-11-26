@@ -119,8 +119,15 @@ class _Root extends StatelessWidget {
     },
     child: BlocConsumer<SessionBloc, SessionState>(
       // Sheets and dialogs belong to the session that opened them.
-      listener: (context, _) =>
-          Navigator.of(context).popUntil((r) => r.isFirst),
+      listener: (context, s) {
+        Navigator.of(context).popUntil((r) => r.isFirst);
+        // The home screen widget follows whichever rig is in hand.
+        final token = s is SessionActive ? s.repo.client.token : null;
+        if (s is SessionActive && token != null) {
+          final h = s.repo.host;
+          context.read<Native>().widgetSession(h.url, h.label, token);
+        }
+      },
       builder: (context, s) => switch (s) {
         SessionLoading() => const Scaffold(body: SizedBox.expand()),
         SessionPicking(:final hosts) => Scaffold(body: PickerScreen(hosts)),
@@ -141,7 +148,11 @@ class _Root extends StatelessWidget {
             BlocProvider(create: (_) => NavCubit()),
             BlocProvider(create: (_) => FleetCubit(repo.client)),
             BlocProvider(
-              create: (c) => CommandsCubit(repo.client, c.read<NoticeCubit>()),
+              create: (c) => CommandsCubit(
+                repo.client,
+                c.read<NoticeCubit>(),
+                onChanged: c.read<Native>().widgetRefresh,
+              ),
             ),
             BlocProvider(
               create: (c) => FilesCubit(

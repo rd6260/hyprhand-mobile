@@ -27,9 +27,13 @@ class CommandsState extends Equatable {
 }
 
 class CommandsCubit extends Cubit<CommandsState> {
-  CommandsCubit(this._c, this._n) : super(const CommandsState());
+  CommandsCubit(this._c, this._n, {this.onChanged})
+    : super(const CommandsState());
   final HyprClient _c;
   final NoticeCubit _n;
+
+  /// Called after the list is edited from the app.
+  final void Function()? onChanged;
 
   Future<void> load() async {
     try {
@@ -82,6 +86,7 @@ class CommandsCubit extends Cubit<CommandsState> {
   Future<bool> _mutate(String path, Object body) async {
     try {
       await _c.call(path, body);
+      onChanged?.call();
       return true;
     } on ApiException catch (e) {
       _n.error(e);

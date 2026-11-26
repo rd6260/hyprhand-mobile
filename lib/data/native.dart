@@ -97,6 +97,16 @@ class Native {
     ]);
   }
 
+  /// Hands the home screen widget the rig it runs commands on.
+  Future<void> widgetSession(String url, String label, String token) =>
+      _try('widgetSession', {'url': url, 'label': label, 'token': token});
+
+  /// Drops the widget's session if it is for [url].
+  Future<void> widgetForget(String url) => _try('widgetForget', url);
+
+  /// Re-reads the commands list into the widget.
+  Future<void> widgetRefresh() => _try('widgetRefresh');
+
   /// (percent, charging)
   Future<(int, bool)?> battery() async {
     final m = await _try<Map>('battery');

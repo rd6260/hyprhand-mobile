@@ -25,7 +25,7 @@ Future<void> main() async {
   runApp(
     HyprhandApp(
       prefs: prefs,
-      store: HostStore(prefs),
+      store: HostStore(prefs)..onTokenCleared = native.widgetForget,
       native: native,
       locked: locked,
     ),
