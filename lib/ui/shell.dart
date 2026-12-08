@@ -22,6 +22,7 @@ import 'screens/commands_screen.dart';
 import 'screens/config_screen.dart';
 import 'screens/deck_screen.dart';
 import 'screens/files_screen.dart';
+import 'screens/gamepad_screen.dart';
 import 'screens/modes_screen.dart';
 import 'screens/remote_screen.dart';
 import 'screens/screen_screen.dart';
@@ -35,6 +36,7 @@ const _icons = {
   DeckPage.audio: Icons.graphic_eq,
   DeckPage.commands: Icons.terminal,
   DeckPage.more: Icons.more_horiz,
+  DeckPage.gamepad: Icons.sports_esports,
   DeckPage.screen: Icons.cast,
   DeckPage.files: Icons.folder_copy,
   DeckPage.modes: Icons.auto_awesome_mosaic,
@@ -163,53 +165,57 @@ class _ShellState extends State<Shell> with WidgetsBindingObserver {
         onPopInvokedWithResult: (did, _) {
           if (!did) nav.back();
         },
-        child: LayoutBuilder(
-          builder: (context, box) {
-            // Keyboard insets shrink the height, so compare the real window.
-            final size = MediaQuery.sizeOf(context);
-            final wide = size.width > size.height && size.width >= 600;
-            final content = Column(
-              children: [
-                if (page != DeckPage.deck && !(wide && page == DeckPage.remote))
-                  PageTitle(
-                    page.label,
-                    onBack: page.underMore ? nav.back : null,
-                  ),
-                Expanded(
-                  child: KeyedSubtree(
-                    key: ValueKey(page),
-                    child: _page(page, wide),
-                  ),
-                ),
-              ],
-            );
-            return Stack(
-              children: [
-                Scaffold(
-                  body: SafeArea(
-                    bottom: wide,
-                    child: Column(
-                      children: [
-                        const _LinkBanner(),
-                        Expanded(
-                          child: wide
-                              ? Row(
-                                  children: [
-                                    Expanded(child: content),
-                                    _Rail(page),
-                                  ],
-                                )
-                              : content,
+        // The pad takes the whole screen: no title, no nav, no banner.
+        child: page == DeckPage.gamepad
+            ? const Scaffold(body: GamepadScreen())
+            : LayoutBuilder(
+                builder: (context, box) {
+                  // Keyboard insets shrink the height, so compare the real window.
+                  final size = MediaQuery.sizeOf(context);
+                  final wide = size.width > size.height && size.width >= 600;
+                  final content = Column(
+                    children: [
+                      if (page != DeckPage.deck &&
+                          !(wide && page == DeckPage.remote))
+                        PageTitle(
+                          page.label,
+                          onBack: page.underMore ? nav.back : null,
                         ),
-                      ],
-                    ),
-                  ),
-                  bottomNavigationBar: wide ? null : _BottomNav(page),
-                ),
-              ],
-            );
-          },
-        ),
+                      Expanded(
+                        child: KeyedSubtree(
+                          key: ValueKey(page),
+                          child: _page(page, wide),
+                        ),
+                      ),
+                    ],
+                  );
+                  return Stack(
+                    children: [
+                      Scaffold(
+                        body: SafeArea(
+                          bottom: wide,
+                          child: Column(
+                            children: [
+                              const _LinkBanner(),
+                              Expanded(
+                                child: wide
+                                    ? Row(
+                                        children: [
+                                          Expanded(child: content),
+                                          _Rail(page),
+                                        ],
+                                      )
+                                    : content,
+                              ),
+                            ],
+                          ),
+                        ),
+                        bottomNavigationBar: wide ? null : _BottomNav(page),
+                      ),
+                    ],
+                  );
+                },
+              ),
       ),
     );
   }
@@ -220,6 +226,7 @@ class _ShellState extends State<Shell> with WidgetsBindingObserver {
     DeckPage.audio => AudioScreen(wide: wide),
     DeckPage.commands => const CommandsScreen(),
     DeckPage.more => const _More(),
+    DeckPage.gamepad => const GamepadScreen(),
     DeckPage.screen => const ScreenScreen(),
     DeckPage.files => const FilesScreen(),
     DeckPage.modes => const ModesScreen(),

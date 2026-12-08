@@ -28,6 +28,8 @@ Flutter Android client for [hyprhand](../hyprhand), a remote control for a Hyprl
 - **Type**: send text straight to the rig
 - **Buttons**: map the phone's volume and power buttons to chains of key combos and commands, with reordering, repeat while held and a test run. A standby face over the lock screen keeps the power-button mappings usable.
 
+**Gamepad** (under More): full-screen, landscape Xbox 360 controller with two sticks, triggers, bumpers, D-pad, A/B/X/Y, Back/Guide/Start and stick clicks; every control works while other fingers are down. Needs a rig with the gamepad feature.
+
 **Audio**: media player with seek and transport controls, volume, mic/speaker mute, and output/input device switching
 
 **Commands**: one-tap buttons for shell commands defined on the rig, which you can add and manage from the phone
@@ -83,3 +85,9 @@ flutter build apk --release --split-per-abi
 Screenshots in `docs/screenshots` come from the `SHOTS` run above, using the `*-phone.png` renders.
 
 Release builds are signed with the debug key until a signing config is added.
+
+## Credits
+
+The Gamepad page was inspired by [gamypad](https://github.com/abhijeetsagr-g/gamypad) by
+[@abhijeetsagr-g](https://github.com/abhijeetsagr-g), which turns an Android phone into an Xbox 360
+controller for Linux over `uinput`.

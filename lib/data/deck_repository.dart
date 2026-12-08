@@ -9,12 +9,18 @@ import 'models.dart';
 class DeckRepository {
   DeckRepository(this.host, this.client)
     : _state = DeckSocket(client, '/ws'),
-      _input = DeckSocket(client, '/ws/input');
+      _input = DeckSocket(client, '/ws/input'),
+      _pad = DeckSocket(client, '/ws/pad');
 
   final RigHost host;
   final HyprClient client;
   final DeckSocket _state;
   final DeckSocket _input;
+
+  /// Open only while the gamepad screen is: the rig's virtual controller
+  /// lives exactly as long as this socket.
+  final DeckSocket _pad;
+  bool _padWanted = false;
 
   Stream<Link> get links => _state.links;
 
@@ -29,23 +35,41 @@ class DeckRepository {
   void start() {
     _state.start();
     _input.start();
+    if (_padWanted) _pad.start();
   }
 
   void pause() {
     _state.stop();
     _input.stop();
+    _pad.stop();
   }
 
   void retryNow() {
     _state.retryNow();
     _input.retryNow();
+    _pad.retryNow();
   }
 
   bool send(InputMessage m) => _input.send(jsonEncode(m.json));
 
+  Stream<Link> get padLinks => _pad.links;
+
+  void padOpen() {
+    _padWanted = true;
+    _pad.start();
+  }
+
+  void padClose() {
+    _padWanted = false;
+    _pad.stop();
+  }
+
+  bool sendPad(String frame) => _pad.send(frame);
+
   void dispose() {
     _state.dispose();
     _input.dispose();
+    _pad.dispose();
     client.close();
   }
 }

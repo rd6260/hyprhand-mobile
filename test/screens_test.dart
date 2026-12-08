@@ -1,3 +1,4 @@
+import 'dart:convert';
 import 'dart:io';
 import 'dart:ui' as ui;
 
@@ -25,6 +26,7 @@ import 'package:hyprhand_mobile/data/hypr_client.dart';
 import 'package:hyprhand_mobile/data/input_message.dart';
 import 'package:hyprhand_mobile/data/models.dart';
 import 'package:hyprhand_mobile/data/native.dart';
+import 'package:hyprhand_mobile/data/pad.dart';
 import 'package:hyprhand_mobile/ui/palette.dart';
 import 'package:hyprhand_mobile/ui/screens/connect_screen.dart';
 import 'package:hyprhand_mobile/ui/shell.dart';
@@ -112,6 +114,18 @@ class FakeRepo extends DeckRepository {
   @override
   bool send(InputMessage m) {
     sent.add(m);
+    return true;
+  }
+
+  final pad = <Map<String, Object?>>[];
+  bool padIsOpen = false;
+  @override
+  void padOpen() => padIsOpen = true;
+  @override
+  void padClose() => padIsOpen = false;
+  @override
+  bool sendPad(String frame) {
+    pad.add((jsonDecode(frame) as Map).cast());
     return true;
   }
 }
@@ -565,6 +579,56 @@ void main() {
     expect(calls.last.$1, '/audio/device/mute');
     expect(calls.last.$2, {'id': 3});
     expect(rig.deck.state.audio.micMuted, isFalse);
+    await unmount(t);
+  });
+
+  testWidgets('gamepad: buttons, sticks and d-pad send whole-pad frames', (
+    t,
+  ) async {
+    final rig = await mount(t, const Size(915, 412));
+    final pad = rig.repo.pad;
+    rig.nav.go(DeckPage.gamepad);
+    await t.pump(const Duration(milliseconds: 50));
+    expect(rig.repo.padIsOpen, isTrue);
+
+    // A and the left trigger held together, by two fingers.
+    final a = await t.startGesture(t.getCenter(find.text('A')));
+    final lt = await t.startGesture(t.getCenter(find.text('LT')), pointer: 7);
+    await t.pump();
+    expect(pad.last['b'], PadBit.a);
+    expect(pad.last['lt'], 255);
+
+    // Push the left stick right while A stays down.
+    final stick = find.bySemanticsLabel('Left stick');
+    final s = await t.startGesture(t.getCenter(stick), pointer: 8);
+    await s.moveBy(const Offset(200, 0));
+    await t.pump(const Duration(milliseconds: 20));
+    expect(pad.last['lx'], 32767);
+    expect(pad.last['ly'], 0);
+    expect(pad.last['b'], PadBit.a);
+
+    await a.up();
+    await lt.up();
+    await s.up();
+    await t.pump(const Duration(milliseconds: 20));
+    expect(pad.last, {
+      'b': 0, 'lx': 0, 'ly': 0, 'rx': 0, 'ry': 0, 'lt': 0, 'rt': 0, //
+    });
+
+    // A thumb on the d-pad's corner is a diagonal.
+    final dpad = t.getRect(find.bySemanticsLabel('D-pad'));
+    final d = await t.startGesture(dpad.topRight + const Offset(-6, 6));
+    await t.pump();
+    expect(pad.last['b'], PadBit.up | PadBit.right);
+    await d.up();
+    await t.pump();
+
+    // Closing lets go of everything and drops the socket.
+    await t.tap(find.byTooltip('Close gamepad'));
+    await t.pump();
+    expect(rig.nav.state, DeckPage.more);
+    expect(rig.repo.padIsOpen, isFalse);
+    expect(pad.last['b'], 0);
     await unmount(t);
   });
 

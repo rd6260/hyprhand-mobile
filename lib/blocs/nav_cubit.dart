@@ -6,6 +6,7 @@ enum DeckPage {
   audio('Audio'),
   commands('Commands'),
   more('More'),
+  gamepad('Gamepad'),
   screen('Screen'),
   files('Files'),
   modes('Modes'),
