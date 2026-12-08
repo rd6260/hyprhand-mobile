@@ -12,7 +12,7 @@ Flutter Android client for [hyprhand](../hyprhand), a remote control for a Hyprl
 ## Features
 
 **Connecting**
-- Saved rigs, Wi-Fi scan for rigs on the local network, or connect by address (LAN IP or Tailscale `*.ts.net`)
+- Saved rigs, a scan for rigs on Wi-Fi and on your tailnet (found through a rig you're logged in to), or connect by address (LAN IP or Tailscale `*.ts.net`)
 - PIN login, with a warning when the rig is on plain HTTP
 - Switch between rigs or log out from Settings or the More tab
 

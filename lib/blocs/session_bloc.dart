@@ -94,6 +94,9 @@ class SessionBloc extends Bloc<SessionEvent, SessionState> {
 
   final HostStore _store;
 
+  /// Saved rigs and their sessions, for finding more rigs through them.
+  HostStore get store => _store;
+
   Future<void> _start(Emitter<SessionState> emit) async {
     final hosts = _store.hosts();
     for (final h in hosts) {

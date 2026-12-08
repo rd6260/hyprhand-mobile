@@ -78,6 +78,7 @@ class _PickerScreenState extends State<PickerScreen> {
   final _found = <RigHost>[];
   StreamSubscription<RigHost>? _scan;
   bool _scanned = false;
+  bool _tailnet = false;
   String? _error;
 
   @override
@@ -101,7 +102,10 @@ class _PickerScreenState extends State<PickerScreen> {
       }
     }
 
-    _scan = scanLan().listen(
+    onTailnet().then((t) {
+      if (mounted) setState(() => _tailnet = t);
+    });
+    _scan = scanAll(context.read<SessionBloc>().store).listen(
       (h) => setState(() => _found.add(h)),
       onDone: finish,
       onError: (_) => finish(),
@@ -190,19 +194,27 @@ class _PickerScreenState extends State<PickerScreen> {
           for (final h in widget.hosts) tile(h, saved: true),
           const SizedBox(height: 12),
         ],
-        const SectionLabel('On this network'),
+        const SectionLabel('Found'),
         for (final h in fresh) tile(h),
         if (_scanned && fresh.isEmpty)
           Padding(
             padding: const EdgeInsets.only(bottom: 10),
             child: Text(
-              'Nothing new found. The server only answers here if its bind '
-              'address is 0.0.0.0 and the phone is on the same network.',
+              [
+                'Nothing new found.',
+                'On Wi-Fi, a rig answers only if its bind address is 0.0.0.0 '
+                    'and the phone is on the same network.',
+                if (!_tailnet)
+                  'For Tailscale, turn on Tailscale on this phone.'
+                else
+                  'On Tailscale, rigs are found through a rig you are logged '
+                      'in to, so log in to one first.',
+              ].join(' '),
               style: TextStyle(fontSize: 12, height: 1.4, color: p.onVar),
             ),
           ),
         DeckButton(
-          _scan != null ? 'Scanning…' : 'Scan Wi-Fi',
+          _scan != null ? 'Scanning…' : 'Scan Wi-Fi and Tailscale',
           icon: Icons.radar,
           busy: _scan != null,
           onTap: _startScan,
