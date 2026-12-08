@@ -54,6 +54,9 @@ class DeckRepository {
 
   Stream<Link> get padLinks => _pad.links;
 
+  /// Rumble from games, as JSON text (see [Rumble.parse]).
+  Stream<String> get padMessages => _pad.messages;
+
   void padOpen() {
     _padWanted = true;
     _pad.start();

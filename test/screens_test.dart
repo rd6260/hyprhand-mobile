@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 import 'dart:ui' as ui;
@@ -15,6 +16,7 @@ import 'package:hyprhand_mobile/blocs/fleet_cubit.dart';
 import 'package:hyprhand_mobile/blocs/macro_bloc.dart';
 import 'package:hyprhand_mobile/blocs/nav_cubit.dart';
 import 'package:hyprhand_mobile/blocs/notice_cubit.dart';
+import 'package:hyprhand_mobile/blocs/pad_cubit.dart';
 import 'package:hyprhand_mobile/blocs/session_bloc.dart';
 import 'package:hyprhand_mobile/blocs/settings_cubit.dart';
 import 'package:hyprhand_mobile/blocs/theme_cubit.dart';
@@ -27,6 +29,7 @@ import 'package:hyprhand_mobile/data/input_message.dart';
 import 'package:hyprhand_mobile/data/models.dart';
 import 'package:hyprhand_mobile/data/native.dart';
 import 'package:hyprhand_mobile/data/pad.dart';
+import 'package:hyprhand_mobile/data/pad_prefs.dart';
 import 'package:hyprhand_mobile/ui/palette.dart';
 import 'package:hyprhand_mobile/ui/screens/connect_screen.dart';
 import 'package:hyprhand_mobile/ui/shell.dart';
@@ -119,6 +122,11 @@ class FakeRepo extends DeckRepository {
 
   final pad = <Map<String, Object?>>[];
   bool padIsOpen = false;
+
+  /// What the rig sends down /ws/pad (rumble).
+  final padIn = StreamController<String>.broadcast();
+  @override
+  Stream<String> get padMessages => padIn.stream;
   @override
   void padOpen() => padIsOpen = true;
   @override
@@ -265,10 +273,22 @@ class Rig {
   late DeckBloc deck;
   late NavCubit nav;
   late BindingsCubit bindings;
+  late PadCubit pad;
   late MacroBloc macros;
   late NoticeCubit notices;
   final boundary = GlobalKey();
+
+  /// Calls the app made into MainActivity.
+  final native = <MethodCall>[];
 }
+
+/// A call from MainActivity into the app, e.g. a volume key.
+Future<void> fromNative(WidgetTester t, String method, [Object? args]) =>
+    t.binding.defaultBinaryMessenger.handlePlatformMessage(
+      'hyprhand/native',
+      const StandardMethodCodec().encodeMethodCall(MethodCall(method, args)),
+      (_) {},
+    );
 
 Future<Rig> mount(
   WidgetTester t,
@@ -282,7 +302,10 @@ Future<Rig> mount(
   addTearDown(t.view.reset);
   t.binding.defaultBinaryMessenger.setMockMethodCallHandler(
     const MethodChannel('hyprhand/native'),
-    (c) async => null,
+    (c) async {
+      rig.native.add(c);
+      return null;
+    },
   );
   SharedPreferences.setMockInitialValues({});
   FlutterSecureStorage.setMockInitialValues({});
@@ -294,6 +317,7 @@ Future<Rig> mount(
   rig.nav = NavCubit();
   rig.notices = notices;
   rig.bindings = BindingsCubit(prefs);
+  rig.pad = PadCubit(prefs);
   rig.macros = MacroBloc(rig.deck, rig.bindings, notices);
   await t.pumpWidget(
     RepaintBoundary(
@@ -306,6 +330,7 @@ Future<Rig> mount(
             BlocProvider(create: (_) => ThemeCubit(prefs)),
             BlocProvider.value(value: notices),
             BlocProvider(create: (_) => rig.bindings),
+            BlocProvider(create: (_) => rig.pad),
             BlocProvider(create: (_) => SessionBloc(HostStore(prefs))),
           ],
           child: PaletteScope(
@@ -629,6 +654,132 @@ void main() {
     expect(rig.nav.state, DeckPage.more);
     expect(rig.repo.padIsOpen, isFalse);
     expect(pad.last['b'], 0);
+    await unmount(t);
+  });
+
+  testWidgets('gamepad: rumble reaches the motor; volume buttons play macros', (
+    t,
+  ) async {
+    final rig = await mount(t, const Size(915, 412));
+    final pad = rig.repo.pad;
+    rig.pad.setMacro(
+      1,
+      const PadMacro(mode: MacroMode.hold, holdBits: PadBit.a | PadBit.rt),
+    );
+    rig.pad.setMacro(
+      -1,
+      const PadMacro(
+        mode: MacroMode.sequence,
+        steps: [
+          MacroStep(PadBit.b, 50),
+          MacroStep(0, 50),
+          MacroStep(PadBit.x, 50),
+        ],
+      ),
+    );
+    rig.nav.go(DeckPage.gamepad);
+    await t.pump(const Duration(milliseconds: 50));
+
+    // Both volume keys are taken over while the pad is open.
+    final capture = rig.native.lastWhere((c) => c.method == 'captureKeys');
+    expect(capture.arguments, containsPair('up', true));
+    expect(capture.arguments, containsPair('down', true));
+
+    MethodCall rumble() => rig.native.lastWhere((c) => c.method == 'rumble');
+    rig.repo.padIn.add('{"rumble":{"strong":65535,"weak":0,"ms":200}}');
+    await t.pump();
+    expect(rumble().arguments, {'amp': 255, 'ms': 200});
+    rig.repo.padIn.add('{"rumble":{"strong":0,"weak":0,"ms":0}}');
+    await t.pump();
+    expect(rumble().arguments, {'amp': 0, 'ms': 0});
+    // Half strength in settings halves it.
+    rig.pad.setRumble(.5);
+    rig.repo.padIn.add('{"rumble":{"strong":65535,"weak":0,"ms":0}}');
+    await t.pump();
+    expect(rumble().arguments, {'amp': 128, 'ms': 10000});
+
+    // Hold: volume up is A + RT for as long as it is held.
+    final calls = (rig.repo.client as FakeClient).calls.length;
+    await fromNative(t, 'volumeKey', {'dir': 1, 'held': false});
+    await fromNative(t, 'volumeKey', {'dir': 1, 'held': true});
+    await t.pump();
+    expect(pad.last['b'], PadBit.a);
+    expect(pad.last['rt'], 255);
+    await fromNative(t, 'volumeKeyUp', 1);
+    await t.pump();
+    expect(pad.last['b'], 0);
+    expect(pad.last['rt'], 0);
+    // …and the rig's volume was left alone.
+    expect((rig.repo.client as FakeClient).calls.length, calls);
+
+    // Macro: volume down plays B, a pause, then X, once per press.
+    final from = pad.length;
+    await fromNative(t, 'volumeKey', {'dir': -1, 'held': false});
+    for (var i = 0; i < 6; i++) {
+      await t.pump(const Duration(milliseconds: 30));
+    }
+    final bs = [for (final f in pad.skip(from)) f['b']];
+    expect(bs, containsAllInOrder([PadBit.b, 0, PadBit.x, 0]));
+    expect(bs.where((b) => b == PadBit.b), hasLength(1));
+    await unmount(t);
+  });
+
+  testWidgets('gamepad: edit a layout, hide a control, save it as another', (
+    t,
+  ) async {
+    final rig = await mount(t, const Size(915, 412));
+    rig.nav.go(DeckPage.gamepad);
+    await t.pump(const Duration(milliseconds: 50));
+
+    await t.tap(find.byTooltip('Gamepad settings'));
+    await t.pumpAndSettle();
+    await shoot(t, rig, 'gamepad-settings');
+    await t.tap(find.text('Edit'));
+    await t.pumpAndSettle();
+
+    final stick = find.bySemanticsLabel('Edit Left stick');
+    await t.drag(stick, const Offset(80, 30));
+    await t.pump();
+    await t.tap(find.text('Hide'));
+    await t.pump();
+    await shoot(t, rig, 'gamepad-edit');
+    await t.tap(find.text('Done'));
+    await t.pump();
+
+    var l = rig.pad.state.layout;
+    const std = PadLayout.standard;
+    expect(l.hidden, {PadControl.leftStick});
+    expect(
+      l.of(PadControl.leftStick).cx,
+      greaterThan(std.of(PadControl.leftStick).cx),
+    );
+    // Hidden controls are gone while playing.
+    expect(find.bySemanticsLabel('Left stick'), findsNothing);
+    expect(find.bySemanticsLabel('Right stick'), findsOneWidget);
+
+    // Save it under a new name; switching back brings the other one back.
+    await t.tap(find.byTooltip('Gamepad settings'));
+    await t.pumpAndSettle();
+    await t.tap(find.text('Save as…'));
+    await t.pumpAndSettle();
+    await t.enterText(find.byType(TextField), 'No stick');
+    await t.tap(find.text('Save'));
+    await t.pumpAndSettle();
+    expect(rig.pad.state.current, 'No stick');
+    await t.tap(find.text('Standard'));
+    await t.pumpAndSettle();
+    l = rig.pad.state.layout;
+    expect(rig.pad.state.current, 'Standard');
+    expect(rig.pad.state.layouts['No stick']!.hidden, {PadControl.leftStick});
+
+    // Reset in the editor goes back to the stock layout.
+    await t.tap(find.text('Edit'));
+    await t.pumpAndSettle();
+    await t.tap(find.text('Reset'));
+    await t.tap(find.text('Done'));
+    await t.pump();
+    expect(rig.pad.state.layout, std);
+    expect(find.bySemanticsLabel('Left stick'), findsOneWidget);
     await unmount(t);
   });
 

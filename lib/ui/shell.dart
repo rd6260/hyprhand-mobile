@@ -10,12 +10,14 @@ import '../blocs/files_cubit.dart';
 import '../blocs/fleet_cubit.dart';
 import '../blocs/macro_bloc.dart';
 import '../blocs/nav_cubit.dart';
+import '../blocs/pad_cubit.dart';
 import '../blocs/session_bloc.dart';
 import '../blocs/settings_cubit.dart';
 import '../blocs/theme_cubit.dart';
 import '../data/bindings.dart';
 import '../data/deck_socket.dart';
 import '../data/native.dart';
+import '../data/pad_prefs.dart';
 import 'palette.dart';
 import 'screens/audio_screen.dart';
 import 'screens/commands_screen.dart';
@@ -69,6 +71,8 @@ class _ShellState extends State<Shell> with WidgetsBindingObserver {
     _subs.addAll([
       _native.volumeKeys.listen((d) {
         final (dir, held) = d;
+        // The gamepad plays its own volume-button macros.
+        if (_padMacro(dir)) return;
         final button = dir > 0 ? PhoneButton.volumeUp : PhoneButton.volumeDown;
         if (_bindings.state.armed(button)) {
           macros.add(ButtonPressed(button, held: held));
@@ -91,6 +95,11 @@ class _ShellState extends State<Shell> with WidgetsBindingObserver {
     _applyKeys();
   }
 
+  /// True while the gamepad is open and has a macro on this volume button.
+  bool _padMacro(int dir) =>
+      context.read<NavCubit>().state == DeckPage.gamepad &&
+      context.read<PadCubit>().state.macro(dir).active;
+
   void _applyKeys() {
     final s = context.read<SettingsCubit>().state;
     final b = _bindings.state;
@@ -98,8 +107,8 @@ class _ShellState extends State<Shell> with WidgetsBindingObserver {
     // A screen timeout would look exactly like a power press.
     _native.keepAwake(s.keepAwake || power);
     _native.captureKeys(
-      up: s.volumeKeys || b.armed(PhoneButton.volumeUp),
-      down: s.volumeKeys || b.armed(PhoneButton.volumeDown),
+      up: s.volumeKeys || b.armed(PhoneButton.volumeUp) || _padMacro(1),
+      down: s.volumeKeys || b.armed(PhoneButton.volumeDown) || _padMacro(-1),
       power: power,
     );
   }
@@ -159,6 +168,8 @@ class _ShellState extends State<Shell> with WidgetsBindingObserver {
         BlocListener<BindingsCubit, BindingsState>(
           listener: (_, _) => _applyKeys(),
         ),
+        BlocListener<NavCubit, DeckPage>(listener: (_, _) => _applyKeys()),
+        BlocListener<PadCubit, PadPrefs>(listener: (_, _) => _applyKeys()),
       ],
       child: PopScope(
         canPop: page == DeckPage.deck,

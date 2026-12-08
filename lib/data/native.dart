@@ -24,6 +24,8 @@ class Native {
         case 'volumeKey':
           final m = c.arguments as Map;
           _volume.add((m['dir'] as int, m['held'] as bool));
+        case 'volumeKeyUp':
+          _volumeUp.add(c.arguments as int);
         case 'powerKey':
           lastPower = DateTime.now();
           _power.add(null);
@@ -41,6 +43,7 @@ class Native {
   }
   static const _ch = MethodChannel('hyprhand/native');
   final _volume = StreamController<(int, bool)>.broadcast();
+  final _volumeUp = StreamController<int>.broadcast();
   final _screenOn = StreamController<void>.broadcast();
   final _lock = StreamController<bool>.broadcast();
   final _power = StreamController<void>.broadcast();
@@ -49,6 +52,9 @@ class Native {
 
   /// (+1 / -1, auto-repeat from holding)
   Stream<(int, bool)> get volumeKeys => _volume.stream;
+
+  /// +1 / -1 when a captured volume key is let go.
+  Stream<int> get volumeKeyUps => _volumeUp.stream;
 
   /// The press that locks the phone arrives before standby can listen.
   DateTime? lastPower, lastScreenOn;
@@ -70,6 +76,10 @@ class Native {
   }
 
   Future<void> keepAwake(bool on) => _try('keepAwake', on);
+
+  /// Vibrates at [amp] (1..255) for [ms]; amp 0 stops.
+  Future<void> rumble(int amp, int ms) =>
+      _try('rumble', {'amp': amp, 'ms': ms});
   Future<bool> isLocked() async => await _try<bool>('isLocked') ?? false;
   Future<void> standbyShown() => _try('standbyShown');
 

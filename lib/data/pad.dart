@@ -1,14 +1,39 @@
 import 'dart:async';
 import 'dart:convert';
-import 'dart:math' as math;
 
-/// Button bits of a /ws/pad frame (see protocol::PadState).
+import 'pad_prefs.dart';
+
+/// Button bits of a /ws/pad frame (see protocol::PadState), plus the two
+/// triggers, which only exist on this side: a held trigger is sent as 255.
 abstract final class PadBit {
   static const a = 1 << 0, b = 1 << 1, x = 1 << 2, y = 1 << 3;
   static const lb = 1 << 4, rb = 1 << 5;
   static const back = 1 << 6, start = 1 << 7, guide = 1 << 8;
   static const ls = 1 << 9, rs = 1 << 10;
   static const up = 1 << 11, down = 1 << 12, left = 1 << 13, right = 1 << 14;
+  static const lt = 1 << 15, rt = 1 << 16;
+
+  /// The bits that go on the wire as buttons.
+  static const wire = (1 << 15) - 1;
+}
+
+/// A rumble request from the rig: motor strengths 0..65535, and how long in
+/// ms (0 = until the next one). Both strengths 0 means stop.
+class Rumble {
+  const Rumble(this.strong, this.weak, this.ms);
+  final int strong, weak, ms;
+  bool get stop => strong == 0 && weak == 0;
+
+  static Rumble? parse(String text) {
+    try {
+      final r = (jsonDecode(text) as Map)['rumble'];
+      if (r is! Map) return null;
+      int n(Object? v) => v is num ? v.toInt() : 0;
+      return Rumble(n(r['strong']), n(r['weak']), n(r['ms']));
+    } catch (_) {
+      return null;
+    }
+  }
 }
 
 /// The phone's side of the virtual Xbox 360 pad. Every frame carries the
@@ -22,25 +47,31 @@ class PadController {
   static const _gap = Duration(milliseconds: 8);
   static const _keepAlive = Duration(seconds: 1);
 
-  /// Buttons held per control, so two fingers on one button don't fight.
+  StickFeel feel = const StickFeel();
+
+  /// Inputs held per source (a control, a macro), so two of them holding the
+  /// same button don't fight: it is released when the last one lets go.
   final _held = <Object, int>{};
-  int _lx = 0, _ly = 0, _rx = 0, _ry = 0, _lt = 0, _rt = 0;
+  int _lx = 0, _ly = 0, _rx = 0, _ry = 0;
 
   String? _lastSent;
   DateTime _sentAt = DateTime(0);
   Timer? _flush, _keep;
 
-  int get buttons => _held.values.fold(0, (a, b) => a | b);
+  int get held => _held.values.fold(0, (a, b) => a | b);
 
-  Map<String, int> get frame => {
-    'b': buttons,
-    'lx': _lx,
-    'ly': _ly,
-    'rx': _rx,
-    'ry': _ry,
-    'lt': _lt,
-    'rt': _rt,
-  };
+  Map<String, int> get frame {
+    final h = held;
+    return {
+      'b': h & PadBit.wire,
+      'lx': _lx,
+      'ly': _ly,
+      'rx': _rx,
+      'ry': _ry,
+      'lt': h & PadBit.lt != 0 ? 255 : 0,
+      'rt': h & PadBit.rt != 0 ? 255 : 0,
+    };
+  }
 
   void start() {
     _keep ??= Timer.periodic(_keepAlive, (_) => resend());
@@ -48,22 +79,15 @@ class PadController {
 
   /// [bits] are everything [source] holds right now.
   void hold(Object source, int bits) {
-    final was = buttons;
+    final was = held;
     bits == 0 ? _held.remove(source) : _held[source] = bits;
-    if (buttons != was) _dirty(urgent: true);
+    if (held != was) _dirty(urgent: true);
   }
 
-  /// [x], [y] in -1..1, y down. A small radial dead zone hides a resting
-  /// thumb's wobble; past it the range is rescaled so it still reaches 1.
+  /// The thumb's offset on a stick, [x], [y] in -1..1 (y down), shaped by
+  /// [feel].
   void stick({required bool left, required double x, required double y}) {
-    const dead = .08;
-    final m = math.sqrt(x * x + y * y);
-    var sx = 0, sy = 0;
-    if (m > dead) {
-      final k = (math.min(m, 1) - dead) / (1 - dead) / m;
-      sx = (x * k * 32767).round();
-      sy = (y * k * 32767).round();
-    }
+    final (sx, sy) = feel.apply(x, y);
     if (left) {
       if (sx == _lx && sy == _ly) return;
       _lx = sx;
@@ -76,16 +100,21 @@ class PadController {
     _dirty();
   }
 
-  void trigger({required bool left, required bool down}) {
-    final v = down ? 255 : 0;
-    if (left) {
-      if (_lt == v) return;
-      _lt = v;
-    } else {
-      if (_rt == v) return;
-      _rt = v;
+  /// Plays [steps] once under [source]. Returns when done or [cancelled].
+  Future<void> play(
+    Object source,
+    List<MacroStep> steps, {
+    bool Function()? cancelled,
+  }) async {
+    try {
+      for (final s in steps) {
+        if (cancelled?.call() ?? false) return;
+        hold(source, s.bits);
+        await Future<void>.delayed(Duration(milliseconds: s.ms));
+      }
+    } finally {
+      hold(source, 0);
     }
-    _dirty(urgent: true);
   }
 
   /// Sends the current state even if it hasn't changed.
@@ -97,7 +126,7 @@ class PadController {
   /// Lets go of everything.
   void reset() {
     _held.clear();
-    _lx = _ly = _rx = _ry = _lt = _rt = 0;
+    _lx = _ly = _rx = _ry = 0;
     resend();
   }
 

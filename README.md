@@ -28,7 +28,11 @@ Flutter Android client for [hyprhand](../hyprhand), a remote control for a Hyprl
 - **Type**: send text straight to the rig
 - **Buttons**: map the phone's volume and power buttons to chains of key combos and commands, with reordering, repeat while held and a test run. A standby face over the lock screen keeps the power-button mappings usable.
 
-**Gamepad** (under More): full-screen, landscape Xbox 360 controller with two sticks, triggers, bumpers, D-pad, A/B/X/Y, Back/Guide/Start and stick clicks; every control works while other fingers are down. Needs a rig with the gamepad feature.
+**Gamepad** (under More): full-screen, landscape Xbox 360 controller with two sticks, triggers, bumpers, D-pad, A/B/X/Y, Back/Guide/Start and stick clicks; every control works while other fingers are down
+- Layout editor: drag controls to move them, resize or hide them, and keep several named layouts
+- Stick feel: response curve (Linear / Balanced / Precise), dead zone, full-strength diagonals, and a stick centre that is fixed or wherever your thumb lands
+- Rumble: games' controller vibration plays on the phone, with adjustable strength
+- Volume buttons: hold one to act as pad buttons, or have each press play a timed macro
 
 **Audio**: media player with seek and transport controls, volume, mic/speaker mute, and output/input device switching
 

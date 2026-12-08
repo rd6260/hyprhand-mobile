@@ -9,11 +9,15 @@ import android.content.Intent
 import android.content.IntentFilter
 import android.net.Uri
 import android.os.BatteryManager
+import android.os.Build
 import android.os.Bundle
 import android.os.Handler
 import android.os.Looper
 import android.os.PowerManager
 import android.os.SystemClock
+import android.os.VibrationEffect
+import android.os.Vibrator
+import android.os.VibratorManager
 import android.provider.MediaStore
 import android.provider.OpenableColumns
 import android.view.KeyEvent
@@ -212,6 +216,10 @@ class MainActivity : FlutterActivity() {
                         result.success(null)
                     }
                     "widgetRefresh" -> { CommandsWidget.refresh(this@MainActivity); result.success(null) }
+                    "rumble" -> {
+                        rumble(call.argument<Int>("amp") ?: 0, call.argument<Int>("ms") ?: 0)
+                        result.success(null)
+                    }
                     else -> result.notImplemented()
                 }
             }
@@ -229,8 +237,28 @@ class MainActivity : FlutterActivity() {
     }
 
     override fun onKeyUp(keyCode: Int, event: KeyEvent): Boolean {
-        if (captures(keyCode)) return true
+        if (captures(keyCode)) {
+            // Lets a volume button act as a held gamepad button.
+            channel?.invokeMethod("volumeKeyUp", if (keyCode == KeyEvent.KEYCODE_VOLUME_UP) 1 else -1)
+            return true
+        }
         return super.onKeyUp(keyCode, event)
+    }
+
+    private val vibrator: Vibrator by lazy {
+        if (Build.VERSION.SDK_INT >= 31) {
+            (getSystemService(VIBRATOR_MANAGER_SERVICE) as VibratorManager).defaultVibrator
+        } else {
+            @Suppress("DEPRECATION")
+            getSystemService(VIBRATOR_SERVICE) as Vibrator
+        }
+    }
+
+    /// Gamepad rumble: strength 1..255 for [ms]; 0 strength stops it.
+    private fun rumble(amp: Int, ms: Int) {
+        if (amp <= 0 || ms <= 0) return vibrator.cancel()
+        val a = if (vibrator.hasAmplitudeControl()) amp.coerceIn(1, 255) else VibrationEffect.DEFAULT_AMPLITUDE
+        vibrator.vibrate(VibrationEffect.createOneShot(ms.toLong(), a))
     }
 
     private fun captures(keyCode: Int) =
