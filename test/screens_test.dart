@@ -176,11 +176,12 @@ final frame = DeckFrame.fromJson({
   'audio': {
     'volume': 69,
     'sinks': [
-      {'id': 1, 'name': 'SYN-H200', 'active': true},
+      {'id': 1, 'name': 'SYN-H200', 'active': true, 'volume': 69},
       {
         'id': 2,
         'name': 'Ryzen HD Audio Controller Analog Stereo',
         'active': false,
+        'volume': 115,
       },
     ],
     'sources': [
@@ -188,6 +189,23 @@ final frame = DeckFrame.fromJson({
         'id': 3,
         'name': 'Ryzen HD Audio Controller Analog Stereo',
         'active': true,
+        'volume': 40,
+        'muted': true,
+      },
+    ],
+    'recording': ['discord'],
+    'players': [
+      {
+        'name': 'mpd',
+        'status': 'Playing',
+        'title': 'Band - Song',
+        'art_key': '',
+      },
+      {
+        'name': 'spotify',
+        'status': 'Paused',
+        'title': 'Some Artist - A Rather Long Track Title To Wrap',
+        'art_key': '',
       },
     ],
     'now_playing': {
@@ -501,6 +519,52 @@ void main() {
     await t.pump();
     expect(calls.last.$1, '/hypr/move');
     expect(calls.last.$2, {'address': '0x1', 'workspace': 5});
+    await unmount(t);
+  });
+
+  testWidgets('audio: swipe the art to switch players; rows are sliders', (
+    t,
+  ) async {
+    final rig = await mount(t, const Size(412, 915));
+    final calls = (rig.repo.client as FakeClient).calls;
+    rig.nav.go(DeckPage.audio);
+    await t.pump(const Duration(milliseconds: 300));
+
+    // Opens on the rig's current player (spotify, second of two).
+    expect(find.text('spotify · paused'), findsOneWidget);
+    await t.fling(find.byType(PageView), const Offset(300, 0), 1000);
+    await t.pumpAndSettle();
+    expect(calls.last.$1, '/media/player');
+    expect(calls.last.$2, {'name': 'mpd'});
+    // Shown straight away, before the rig reports back.
+    expect(find.text('Band - Song'), findsOneWidget);
+    expect(find.text('mpd · playing'), findsOneWidget);
+
+    // Non-default output: its own volume, relative to where it was.
+    final ryzen = find.text('Ryzen HD Audio Controller Analog Stereo').first;
+    await t.drag(ryzen, const Offset(-100, 0));
+    await t.pump();
+    final last = calls.lastWhere((c) => c.$1 == '/audio/device/volume');
+    expect((last.$2 as Map)['id'], 2);
+    expect((last.$2 as Map)['pct'], lessThan(115));
+    expect((last.$2 as Map)['pct'], greaterThan(70));
+
+    // Default output: the same volume as the deck's slider.
+    await t.drag(find.text('SYN-H200'), const Offset(-40, 0));
+    await t.pump();
+    expect(calls.last.$1, '/audio/volume');
+    expect(rig.deck.state.volume, lessThan(69));
+
+    await t.tap(ryzen);
+    await t.pump();
+    expect(calls.last.$1, '/audio/sink');
+    expect(calls.last.$2, {'id': 2});
+
+    await t.tap(find.byTooltip('Unmute'));
+    await t.pump();
+    expect(calls.last.$1, '/audio/device/mute');
+    expect(calls.last.$2, {'id': 3});
+    expect(rig.deck.state.audio.micMuted, isFalse);
     await unmount(t);
   });
 

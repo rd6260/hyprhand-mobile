@@ -149,14 +149,51 @@ class HyprInfo extends Equatable {
 }
 
 class AudioDevice extends Equatable {
-  const AudioDevice(this.id, this.name, this.active);
-  factory AudioDevice.fromJson(Json j) =>
-      AudioDevice(_int(j['id']) ?? 0, j['name'] ?? '', j['active'] ?? false);
+  const AudioDevice(
+    this.id,
+    this.name,
+    this.active, {
+    this.volume,
+    this.muted = false,
+  });
+  factory AudioDevice.fromJson(Json j) => AudioDevice(
+    _int(j['id']) ?? 0,
+    j['name'] ?? '',
+    j['active'] ?? false,
+    volume: _int(j['volume']),
+    muted: j['muted'] ?? false,
+  );
   final int id;
   final String name;
   final bool active;
+
+  /// Percent (100 = 0 dB); null from servers that don't report it.
+  final int? volume;
+  final bool muted;
+
+  AudioDevice copyWith({bool? active, int? volume, bool? muted}) => AudioDevice(
+    id,
+    name,
+    active ?? this.active,
+    volume: volume ?? this.volume,
+    muted: muted ?? this.muted,
+  );
   @override
-  List<Object?> get props => [id, name, active];
+  List<Object?> get props => [id, name, active, volume, muted];
+}
+
+/// One MPRIS player on the rig.
+class PlayerInfo extends Equatable {
+  const PlayerInfo(this.name, this.status, this.title, this.artKey);
+  factory PlayerInfo.fromJson(Json j) => PlayerInfo(
+    j['name'] ?? '',
+    j['status'] ?? '',
+    j['title'] ?? '',
+    j['art_key'] ?? '',
+  );
+  final String name, status, title, artKey;
+  @override
+  List<Object?> get props => [name, status, title, artKey];
 }
 
 class NowPlaying extends Equatable {
@@ -178,6 +215,18 @@ class NowPlaying extends Equatable {
   );
   final String status, title, player, artKey;
   final int? positionUs, durationUs;
+
+  /// "firefox.instance_1_13" → "firefox"
+  String get playerLabel => player.split('.').first;
+
+  NowPlaying withStatus(String s) => NowPlaying(
+    status: s,
+    title: title,
+    player: player,
+    artKey: artKey,
+    positionUs: positionUs,
+    durationUs: durationUs,
+  );
   bool get playing => status == 'Playing';
   bool get hasTrack => title.isNotEmpty;
   bool get seekable => (durationUs ?? 0) > 0;
@@ -201,6 +250,7 @@ class AudioInfo extends Equatable {
     this.sources = const [],
     this.recording = const [],
     this.nowPlaying = const NowPlaying(),
+    this.players = const [],
   });
   factory AudioInfo.fromJson(Json j) => AudioInfo(
     volume: _int(j['volume']),
@@ -210,12 +260,35 @@ class AudioInfo extends Equatable {
     sources: _list(j['sources'], AudioDevice.fromJson),
     recording: [for (final r in (j['recording'] as List? ?? [])) '$r'],
     nowPlaying: NowPlaying.fromJson(_map(j['now_playing'])),
+    players: _list(j['players'], PlayerInfo.fromJson),
   );
   final int? volume;
   final bool sinkMuted, micMuted;
   final List<AudioDevice> sinks, sources;
   final List<String> recording;
   final NowPlaying nowPlaying;
+
+  /// Sorted by name; empty from servers that only report `nowPlaying`.
+  final List<PlayerInfo> players;
+
+  AudioInfo copyWith({
+    int? volume,
+    bool? sinkMuted,
+    bool? micMuted,
+    List<AudioDevice>? sinks,
+    List<AudioDevice>? sources,
+    NowPlaying? nowPlaying,
+  }) => AudioInfo(
+    volume: volume ?? this.volume,
+    sinkMuted: sinkMuted ?? this.sinkMuted,
+    micMuted: micMuted ?? this.micMuted,
+    sinks: sinks ?? this.sinks,
+    sources: sources ?? this.sources,
+    recording: recording,
+    nowPlaying: nowPlaying ?? this.nowPlaying,
+    players: players,
+  );
+
   @override
   List<Object?> get props => [
     volume,
@@ -225,6 +298,7 @@ class AudioInfo extends Equatable {
     sources,
     recording,
     nowPlaying,
+    players,
   ];
 }
 

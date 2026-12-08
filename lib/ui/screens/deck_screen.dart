@@ -368,7 +368,7 @@ class ContextStrip extends StatelessWidget {
           a.context != b.context ||
           a.frame.hypr != b.frame.hypr ||
           a.frame.audio.recording != b.frame.audio.recording ||
-          a.frame.audio.micMuted != b.frame.audio.micMuted,
+          a.audio.micMuted != b.audio.micMuted,
       builder: (context, s) {
         final bloc = context.read<DeckBloc>();
         final f = s.frame;
@@ -403,9 +403,9 @@ class ContextStrip extends StatelessWidget {
                 Center(child: label('Call')),
                 gap(
                   DeckButton(
-                    f.audio.micMuted ? 'Unmute' : 'Mute',
+                    s.audio.micMuted ? 'Unmute' : 'Mute',
                     height: 42,
-                    tone: f.audio.micMuted ? Tone.danger : Tone.normal,
+                    tone: s.audio.micMuted ? Tone.danger : Tone.normal,
                     onTap: () => bloc.add(const MuteToggled(mic: true)),
                   ),
                 ),

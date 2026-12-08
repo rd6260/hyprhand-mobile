@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:math' as math;
 
 import 'package:flutter_bloc/flutter_bloc.dart';
 import 'package:material_ui/material_ui.dart';
@@ -17,16 +18,15 @@ class AudioScreen extends StatelessWidget {
     final player = Panel(
       child: Column(
         children: [
-          ArtImage(size: wide ? 110 : 190),
-          const SizedBox(height: 12),
+          _PlayerPager(maxArt: wide ? 150 : 250),
+          const SizedBox(height: 14),
           const _TrackTitle(),
+          const SizedBox(height: 6),
           const SeekBar(),
+          const SizedBox(height: 4),
           const Transport(),
         ],
       ),
-    );
-    const controls = Column(
-      children: [VolumeBar(), SizedBox(height: 10), _Mutes()],
     );
     const devices = Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
@@ -36,6 +36,8 @@ class AudioScreen extends StatelessWidget {
         SizedBox(height: 14),
         SectionLabel('Input'),
         _Devices(source: true),
+        _Recording(),
+        _LegacyMutes(),
       ],
     );
     if (wide) {
@@ -51,105 +53,128 @@ class AudioScreen extends StatelessWidget {
           const Expanded(
             child: SingleChildScrollView(
               padding: EdgeInsets.all(10),
-              child: Column(
-                children: [_Mutes(), SizedBox(height: 14), devices],
-              ),
+              child: devices,
             ),
           ),
         ],
       );
     }
-    return PageBody(children: [player, controls, devices]);
+    return PageBody(children: [player, devices]);
   }
 }
 
-class _Mutes extends StatelessWidget {
-  const _Mutes();
+/// Cover art, one page per player: swipe to switch which one the deck drives.
+class _PlayerPager extends StatefulWidget {
+  const _PlayerPager({required this.maxArt});
+  final double maxArt;
   @override
-  Widget build(BuildContext context) {
-    final b = context.read<DeckBloc>();
-    final (mic, spk) = context.select(
-      (DeckBloc b) =>
-          (b.state.frame.audio.micMuted, b.state.frame.audio.sinkMuted),
-    );
-    return Row(
-      children: [
-        Expanded(
-          child: DeckButton(
-            mic ? 'Mic muted' : 'Mic on',
-            icon: mic ? Icons.mic_off : Icons.mic,
-            tone: mic ? Tone.danger : Tone.normal,
-            onTap: () => b.add(const MuteToggled(mic: true)),
-          ),
-        ),
-        const SizedBox(width: 10),
-        Expanded(
-          child: DeckButton(
-            spk ? 'Speaker muted' : 'Speaker on',
-            icon: spk ? Icons.volume_off : Icons.volume_up,
-            tone: spk ? Tone.danger : Tone.normal,
-            onTap: () => b.add(const MuteToggled()),
-          ),
-        ),
-      ],
-    );
-  }
+  State<_PlayerPager> createState() => _PlayerPagerState();
 }
 
-class _Devices extends StatelessWidget {
-  const _Devices({required this.source});
-  final bool source;
+class _PlayerPagerState extends State<_PlayerPager> {
+  late final PageController _pages = PageController(initialPage: _index());
+
+  /// While the pager animates to follow the rig, page changes aren't choices.
+  bool _following = false;
+
+  int _index([AudioInfo? a]) {
+    a ??= context.read<DeckBloc>().state.audio;
+    final i = a.players.indexWhere((p) => p.name == a!.nowPlaying.player);
+    return math.max(i, 0);
+  }
+
+  @override
+  void dispose() {
+    _pages.dispose();
+    super.dispose();
+  }
+
+  Future<void> _follow(AudioInfo a) async {
+    if (!_pages.hasClients || a.players.length < 2) return;
+    final i = _index(a);
+    final at = _pages.page;
+    // Never fight a finger that is on the pager.
+    if (at == null || at != at.roundToDouble() || at.round() == i) return;
+    _following = true;
+    await _pages.animateToPage(
+      i,
+      duration: const Duration(milliseconds: 260),
+      curve: Curves.easeOutCubic,
+    );
+    _following = false;
+  }
+
   @override
   Widget build(BuildContext context) {
     final p = context.pal;
-    final list = context.select(
-      (DeckBloc b) =>
-          source ? b.state.frame.audio.sources : b.state.frame.audio.sinks,
-    );
-    if (list.isEmpty) return const EmptyNote('No devices');
-    return Column(
-      children: [
-        for (final d in list)
-          GestureDetector(
-            behavior: HitTestBehavior.opaque,
-            onTap: () {
-              tick(context);
-              context.read<DeckBloc>().add(
-                DeviceSelected(d.id, source: source),
-              );
-            },
-            child: Container(
-              margin: const EdgeInsets.only(bottom: 6),
-              constraints: const BoxConstraints(minHeight: 48),
-              padding: const EdgeInsets.symmetric(horizontal: 12),
-              decoration: BoxDecoration(
-                color: d.active ? p.tint(.08) : p.low,
-                borderRadius: BorderRadius.circular(6),
-                border: Border.all(color: d.active ? p.primary : p.outline),
-              ),
-              child: Row(
-                children: [
-                  Icon(
-                    Icons.circle,
-                    size: 9,
-                    color: d.active ? p.primary : p.outline,
-                  ),
-                  const SizedBox(width: 10),
-                  Expanded(
-                    child: Text(
-                      d.name,
-                      overflow: TextOverflow.ellipsis,
-                      style: TextStyle(
-                        fontSize: 13,
-                        color: d.active ? p.primary : p.onVar,
-                      ),
-                    ),
-                  ),
-                ],
+    final a = context.select((DeckBloc b) => b.state.audio);
+    final players = a.players.isEmpty
+        ? [
+            PlayerInfo(
+              a.nowPlaying.player,
+              a.nowPlaying.status,
+              a.nowPlaying.title,
+              a.nowPlaying.artKey,
+            ),
+          ]
+        : a.players;
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (mounted) _follow(a);
+    });
+    return LayoutBuilder(
+      builder: (context, c) {
+        final side = math.min(c.maxWidth, widget.maxArt);
+        return Column(
+          children: [
+            SizedBox(
+              height: side,
+              child: PageView.builder(
+                controller: _pages,
+                itemCount: players.length,
+                onPageChanged: (i) {
+                  if (_following || a.players.isEmpty) return;
+                  tick(context);
+                  context.read<DeckBloc>().add(PlayerSelected(players[i].name));
+                },
+                itemBuilder: (_, i) => Center(
+                  child: ArtImage(size: side, artKey: players[i].artKey),
+                ),
               ),
             ),
-          ),
-      ],
+            if (players.length > 1) ...[
+              const SizedBox(height: 10),
+              Row(
+                mainAxisAlignment: MainAxisAlignment.center,
+                children: [
+                  for (final (i, pl) in players.indexed)
+                    GestureDetector(
+                      behavior: HitTestBehavior.opaque,
+                      onTap: () => _pages.animateToPage(
+                        i,
+                        duration: const Duration(milliseconds: 260),
+                        curve: Curves.easeOutCubic,
+                      ),
+                      child: Padding(
+                        padding: const EdgeInsets.all(5),
+                        child: AnimatedContainer(
+                          duration: const Duration(milliseconds: 200),
+                          width: pl.name == a.nowPlaying.player ? 18 : 7,
+                          height: 7,
+                          decoration: BoxDecoration(
+                            color: pl.name == a.nowPlaying.player
+                                ? p.primary
+                                : p.outline,
+                            borderRadius: BorderRadius.circular(4),
+                          ),
+                        ),
+                      ),
+                    ),
+                ],
+              ),
+            ],
+          ],
+        );
+      },
     );
   }
 }
@@ -158,76 +183,360 @@ class _TrackTitle extends StatelessWidget {
   const _TrackTitle();
   @override
   Widget build(BuildContext context) {
-    final np = context.select((DeckBloc b) => b.state.frame.audio.nowPlaying);
+    final np = context.select((DeckBloc b) => b.state.audio.nowPlaying);
     final p = context.pal;
+    final sub = [
+      if (np.player.isNotEmpty) np.playerLabel,
+      if (np.status.isNotEmpty && np.hasTrack) np.status.toLowerCase(),
+    ].join(' · ');
     return Column(
       children: [
-        Text(
-          np.hasTrack ? np.title : 'Nothing playing',
-          maxLines: 2,
-          overflow: TextOverflow.ellipsis,
-          textAlign: TextAlign.center,
-          style: TextStyle(
-            fontSize: 15,
-            fontWeight: FontWeight.w500,
-            color: p.on,
+        SizedBox(
+          height: 42,
+          child: Center(
+            child: Text(
+              np.hasTrack ? np.title : 'Nothing playing',
+              maxLines: 2,
+              overflow: TextOverflow.ellipsis,
+              textAlign: TextAlign.center,
+              style: TextStyle(
+                fontSize: 15,
+                height: 1.35,
+                fontWeight: FontWeight.w500,
+                color: np.hasTrack ? p.on : p.onVar,
+              ),
+            ),
           ),
         ),
-        if (np.player.isNotEmpty)
-          Text(
-            np.player.split('.').first,
-            style: TextStyle(fontSize: 12, color: p.onVar),
+        const SizedBox(height: 2),
+        Text(
+          sub.isEmpty ? ' ' : sub,
+          style: TextStyle(fontSize: 12, color: p.onVar),
+        ),
+      ],
+    );
+  }
+}
+
+/// A device row that is also its volume slider: drag sideways to change the
+/// level, tap to make it the default, tap the icon to mute.
+class _Devices extends StatelessWidget {
+  const _Devices({required this.source});
+  final bool source;
+  @override
+  Widget build(BuildContext context) {
+    final list = context.select(
+      (DeckBloc b) => source ? b.state.audio.sources : b.state.audio.sinks,
+    );
+    if (list.isEmpty) return const EmptyNote('No devices');
+    return Column(
+      children: [
+        for (final d in list)
+          Padding(
+            padding: const EdgeInsets.only(bottom: 8),
+            child: _DeviceSlider(d, source: source, key: ValueKey(d.id)),
           ),
       ],
     );
   }
 }
 
-class ArtImage extends StatelessWidget {
-  const ArtImage({super.key, required this.size, this.duotone = false});
-  final double size;
-  final bool duotone;
+class _DeviceSlider extends StatefulWidget {
+  const _DeviceSlider(this.d, {super.key, required this.source});
+  final AudioDevice d;
+  final bool source;
+  @override
+  State<_DeviceSlider> createState() => _DeviceSliderState();
+}
+
+class _DeviceSliderState extends State<_DeviceSlider> {
+  /// Full row width is 100 %; dragging is relative, so a touch never jumps.
+  static const _span = 100.0;
+  double? _drag;
+  int _lastSent = -1;
+
+  void _set(int v) {
+    if (v == _lastSent) return;
+    if ((v == 0 || v == 100) && _lastSent != -1) tick(context);
+    _lastSent = v;
+    context.read<DeckBloc>().add(DeviceVolumeSet(widget.d.id, v));
+  }
+
   @override
   Widget build(BuildContext context) {
     final p = context.pal;
-    final key = context.select(
-      (DeckBloc b) => b.state.frame.audio.nowPlaying.artKey,
+    final d = widget.d;
+    final vol = d.volume;
+    final shown = _drag?.round() ?? vol;
+    final fill = shown == null ? 0.0 : (shown / _span).clamp(0.0, 1.0);
+    final hot = shown != null && shown > 100;
+    final barColor = d.muted
+        ? p.onVar.withValues(alpha: .14)
+        : (hot ? p.secondary : p.primary).withValues(
+            alpha: d.active ? .22 : .14,
+          );
+    final icon = widget.source
+        ? (d.muted ? Icons.mic_off : Icons.mic)
+        : (d.muted ? Icons.volume_off : Icons.volume_up);
+
+    return LayoutBuilder(
+      builder: (context, c) => GestureDetector(
+        behavior: HitTestBehavior.opaque,
+        onTap: d.active
+            ? null
+            : () {
+                tick(context);
+                context.read<DeckBloc>().add(
+                  DeviceSelected(d.id, source: widget.source),
+                );
+              },
+        onHorizontalDragStart: vol == null
+            ? null
+            : (_) => setState(() {
+                _drag = vol.toDouble();
+                _lastSent = -1;
+              }),
+        onHorizontalDragUpdate: vol == null
+            ? null
+            : (e) {
+                final next = (_drag! + e.delta.dx / c.maxWidth * _span).clamp(
+                  0.0,
+                  150.0,
+                );
+                setState(() => _drag = next);
+                _set(next.round());
+              },
+        onHorizontalDragEnd: vol == null
+            ? null
+            : (_) => setState(() => _drag = null),
+        onHorizontalDragCancel: () => setState(() => _drag = null),
+        child: Semantics(
+          slider: vol != null,
+          value: vol == null ? null : '$vol%',
+          selected: d.active,
+          label: d.name,
+          child: AnimatedContainer(
+            duration: const Duration(milliseconds: 150),
+            height: 58,
+            clipBehavior: Clip.antiAlias,
+            decoration: BoxDecoration(
+              color: p.low,
+              borderRadius: BorderRadius.circular(6),
+              border: Border.all(
+                color: d.active ? p.primary : p.outline,
+                width: d.active ? 1.4 : 1,
+              ),
+            ),
+            child: Stack(
+              children: [
+                Positioned.fill(
+                  child: FractionallySizedBox(
+                    alignment: Alignment.centerLeft,
+                    widthFactor: fill,
+                    child: AnimatedContainer(
+                      duration: Duration(milliseconds: _drag == null ? 180 : 0),
+                      decoration: BoxDecoration(
+                        color: barColor,
+                        border: fill > 0 && fill < 1
+                            ? Border(
+                                right: BorderSide(
+                                  color: d.muted
+                                      ? p.onVar
+                                      : (hot ? p.secondary : p.primary),
+                                  width: 2,
+                                ),
+                              )
+                            : null,
+                      ),
+                    ),
+                  ),
+                ),
+                Row(
+                  children: [
+                    if (vol != null)
+                      IconButton(
+                        tooltip: d.muted ? 'Unmute' : 'Mute',
+                        onPressed: () {
+                          tick(context);
+                          context.read<DeckBloc>().add(DeviceMuteToggled(d.id));
+                        },
+                        icon: Icon(
+                          icon,
+                          size: 20,
+                          color: d.muted
+                              ? Palette.danger
+                              : (d.active ? p.primary : p.onVar),
+                        ),
+                      )
+                    else
+                      Padding(
+                        padding: const EdgeInsets.symmetric(horizontal: 14),
+                        child: Icon(
+                          Icons.circle,
+                          size: 9,
+                          color: d.active ? p.primary : p.outline,
+                        ),
+                      ),
+                    Expanded(
+                      child: Column(
+                        mainAxisAlignment: MainAxisAlignment.center,
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          Text(
+                            d.name,
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
+                            style: TextStyle(
+                              fontSize: 13,
+                              color: d.active ? p.on : p.onVar,
+                            ),
+                          ),
+                          if (d.active)
+                            Text(
+                              'DEFAULT',
+                              style: TextStyle(
+                                fontSize: 10,
+                                letterSpacing: 1.2,
+                                color: p.primary,
+                              ),
+                            ),
+                        ],
+                      ),
+                    ),
+                    if (shown != null)
+                      Padding(
+                        padding: const EdgeInsets.only(left: 8, right: 14),
+                        child: Text(
+                          d.muted ? 'muted' : '$shown%',
+                          style: TextStyle(
+                            fontSize: 12,
+                            color: d.muted
+                                ? Palette.danger
+                                : (hot ? p.secondary : p.onVar),
+                          ),
+                        ),
+                      )
+                    else
+                      const SizedBox(width: 14),
+                  ],
+                ),
+              ],
+            ),
+          ),
+        ),
+      ),
     );
+  }
+}
+
+/// Apps currently reading a microphone.
+class _Recording extends StatelessWidget {
+  const _Recording();
+  @override
+  Widget build(BuildContext context) {
+    final apps = context.select((DeckBloc b) => b.state.audio.recording);
+    if (apps.isEmpty) return const SizedBox.shrink();
+    return Padding(
+      padding: const EdgeInsets.only(top: 2, left: 2),
+      child: Row(
+        children: [
+          const Icon(
+            Icons.fiber_manual_record,
+            size: 10,
+            color: Palette.danger,
+          ),
+          const SizedBox(width: 6),
+          Expanded(
+            child: Text(
+              'In use by ${apps.join(', ')}',
+              overflow: TextOverflow.ellipsis,
+              style: TextStyle(fontSize: 12, color: context.pal.onVar),
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+}
+
+/// Older rigs don't report device levels, so the rows can't mute: keep the
+/// plain buttons for them.
+class _LegacyMutes extends StatelessWidget {
+  const _LegacyMutes();
+  @override
+  Widget build(BuildContext context) {
+    final a = context.select((DeckBloc b) => b.state.audio);
+    final levels = [...a.sinks, ...a.sources].any((d) => d.volume != null);
+    if (levels) return const SizedBox.shrink();
+    final b = context.read<DeckBloc>();
+    return Padding(
+      padding: const EdgeInsets.only(top: 14),
+      child: Column(
+        children: [
+          const VolumeBar(),
+          const SizedBox(height: 8),
+          Row(
+            children: [
+              Expanded(
+                child: DeckButton(
+                  a.micMuted ? 'Mic muted' : 'Mic on',
+                  icon: a.micMuted ? Icons.mic_off : Icons.mic,
+                  tone: a.micMuted ? Tone.danger : Tone.normal,
+                  onTap: () => b.add(const MuteToggled(mic: true)),
+                ),
+              ),
+              const SizedBox(width: 10),
+              Expanded(
+                child: DeckButton(
+                  a.sinkMuted ? 'Speaker muted' : 'Speaker on',
+                  icon: a.sinkMuted ? Icons.volume_off : Icons.volume_up,
+                  tone: a.sinkMuted ? Tone.danger : Tone.normal,
+                  onTap: () => b.add(const MuteToggled()),
+                ),
+              ),
+            ],
+          ),
+        ],
+      ),
+    );
+  }
+}
+
+class ArtImage extends StatelessWidget {
+  const ArtImage({super.key, required this.size, this.artKey});
+  final double size;
+
+  /// Art of a particular player; defaults to the one playing.
+  final String? artKey;
+  @override
+  Widget build(BuildContext context) {
+    final p = context.pal;
+    final current = context.select(
+      (DeckBloc b) => b.state.audio.nowPlaying.artKey,
+    );
+    final key = artKey ?? current;
     final c = context.read<DeckBloc>().repo.client;
     final empty = Center(
-      child: Icon(Icons.graphic_eq, size: size * .35, color: p.outline),
+      child: Icon(Icons.graphic_eq, size: size * .3, color: p.outline),
     );
-    Widget img = key.isEmpty
-        ? empty
-        : Image.network(
-            c.url('/media/art', {'k': key}).toString(),
-            headers: c.authHeaders,
-            fit: BoxFit.cover,
-            gaplessPlayback: true,
-            errorBuilder: (_, _, _) => empty,
-          );
-    if (duotone && key.isNotEmpty) {
-      img = ColorFiltered(
-        colorFilter: ColorFilter.mode(p.primary, BlendMode.multiply),
-        child: ColorFiltered(
-          colorFilter: const ColorFilter.mode(
-            Colors.grey,
-            BlendMode.saturation,
-          ),
-          child: img,
-        ),
-      );
-    }
     return Container(
       width: size,
       height: size,
       clipBehavior: Clip.antiAlias,
       decoration: BoxDecoration(
         color: p.low,
-        borderRadius: BorderRadius.circular(6),
+        borderRadius: BorderRadius.circular(8),
         border: Border.all(color: p.outline),
       ),
-      child: img,
+      child: key.isEmpty
+          ? empty
+          : Image.network(
+              c.url('/media/art', {'k': key}).toString(),
+              headers: c.authHeaders,
+              fit: BoxFit.cover,
+              gaplessPlayback: true,
+              errorBuilder: (_, _, _) => empty,
+            ),
     );
   }
 }
@@ -238,8 +547,11 @@ class Transport extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final b = context.read<DeckBloc>();
-    final playing = context.select(
-      (DeckBloc b) => b.state.frame.audio.nowPlaying.playing,
+    final (playing, has) = context.select(
+      (DeckBloc b) => (
+        b.state.audio.nowPlaying.playing,
+        b.state.audio.nowPlaying.player.isNotEmpty,
+      ),
     );
     Widget btn(String tip, IconData i, String action, {bool main = false}) =>
         Expanded(
@@ -252,7 +564,7 @@ class Transport extends StatelessWidget {
                 icon: i,
                 selected: main,
                 height: compact ? 44 : 52,
-                onTap: () => b.add(MediaPressed(action)),
+                onTap: has ? () => b.add(MediaPressed(action)) : null,
               ),
             ),
           ),
@@ -279,7 +591,7 @@ class VolumeBar extends StatelessWidget {
     final p = context.pal;
     final b = context.read<DeckBloc>();
     final (v, muted) = context.select(
-      (DeckBloc b) => (b.state.volume, b.state.frame.audio.sinkMuted),
+      (DeckBloc b) => (b.state.volume, b.state.audio.sinkMuted),
     );
     return Row(
       children: [
@@ -322,25 +634,28 @@ class _SeekBarState extends State<SeekBar> {
   double? _drag;
   late int _base;
   late DateTime _at;
+  late bool _running;
   DateTime _holdUntil = DateTime(0);
   late final Timer _timer;
 
   @override
   void initState() {
     super.initState();
-    _sync(context.read<DeckBloc>().state.frame.audio.nowPlaying);
+    _sync(context.read<DeckBloc>().state.audio.nowPlaying);
     // Frames arrive every couple of seconds; tick between them.
     _timer = Timer.periodic(const Duration(milliseconds: 500), (_) {
-      if (mounted && _np.playing && _drag == null) setState(() {});
+      if (mounted && _running && _drag == null) setState(() {});
     });
   }
-
-  NowPlaying get _np => context.read<DeckBloc>().state.frame.audio.nowPlaying;
 
   void _sync(NowPlaying np) {
     _base = np.positionUs ?? 0;
     _at = DateTime.now();
+    _running = np.playing;
   }
+
+  int get _now =>
+      _base + (_running ? DateTime.now().difference(_at).inMicroseconds : 0);
 
   @override
   void dispose() {
@@ -359,41 +674,65 @@ class _SeekBarState extends State<SeekBar> {
   Widget build(BuildContext context) {
     final p = context.pal;
     return BlocConsumer<DeckBloc, DeckState>(
-      listenWhen: (a, b) =>
-          a.frame.audio.nowPlaying != b.frame.audio.nowPlaying,
+      listenWhen: (a, b) => a.audio.nowPlaying != b.audio.nowPlaying,
       listener: (_, s) {
-        if (DateTime.now().isAfter(_holdUntil)) _sync(s.frame.audio.nowPlaying);
+        final np = s.audio.nowPlaying;
+        if (DateTime.now().isBefore(_holdUntil)) return;
+        // Only play/pause changed here: carry on from where the bar is.
+        if (np.positionUs == null && np.durationUs == null) return;
+        setState(() {
+          final same = np.positionUs == _base && np.playing != _running;
+          if (same) {
+            _base = _now;
+            _at = DateTime.now();
+            _running = np.playing;
+          } else {
+            _sync(np);
+          }
+        });
       },
-      buildWhen: (a, b) => a.frame.audio.nowPlaying != b.frame.audio.nowPlaying,
+      buildWhen: (a, b) => a.audio.nowPlaying != b.audio.nowPlaying,
       builder: (context, s) {
-        final np = s.frame.audio.nowPlaying;
-        if (!np.seekable) return const SizedBox(height: 14);
-        final dur = np.durationUs!;
-        final run = np.playing
-            ? DateTime.now().difference(_at).inMicroseconds
-            : 0;
-        final pos = _drag?.round() ?? (_base + run).clamp(0, dur);
+        final np = s.audio.nowPlaying;
         final style = TextStyle(fontSize: 12, color: p.onVar);
+        final dur = np.durationUs ?? 0;
+        final pos = np.seekable ? (_drag?.round() ?? _now.clamp(0, dur)) : 0;
         return Row(
           children: [
-            Text(fmt(pos), style: style),
+            SizedBox(
+              width: 44,
+              child: Text(np.seekable ? fmt(pos) : '--:--', style: style),
+            ),
             Expanded(
               child: Slider(
-                value: pos.toDouble().clamp(0, dur.toDouble()),
-                max: dur.toDouble(),
-                onChanged: (v) => setState(() => _drag = v),
-                onChangeEnd: (v) {
-                  setState(() {
-                    _drag = null;
-                    _base = v.round();
-                    _at = DateTime.now();
-                    _holdUntil = _at.add(const Duration(milliseconds: 2500));
-                  });
-                  context.read<DeckBloc>().add(SeekRequested(v.round()));
-                },
+                value: np.seekable ? pos.toDouble() : 0,
+                max: np.seekable ? dur.toDouble() : 1,
+                onChanged: np.seekable
+                    ? (v) => setState(() => _drag = v)
+                    : null,
+                onChangeEnd: np.seekable
+                    ? (v) {
+                        setState(() {
+                          _drag = null;
+                          _base = v.round();
+                          _at = DateTime.now();
+                          _holdUntil = _at.add(
+                            const Duration(milliseconds: 2500),
+                          );
+                        });
+                        context.read<DeckBloc>().add(SeekRequested(v.round()));
+                      }
+                    : null,
               ),
             ),
-            Text(fmt(dur), style: style),
+            SizedBox(
+              width: 44,
+              child: Text(
+                np.seekable ? fmt(dur) : '--:--',
+                textAlign: TextAlign.right,
+                style: style,
+              ),
+            ),
           ],
         );
       },
@@ -407,7 +746,7 @@ class MiniPlayer extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final p = context.pal;
-    final np = context.select((DeckBloc b) => b.state.frame.audio.nowPlaying);
+    final np = context.select((DeckBloc b) => b.state.audio.nowPlaying);
     return Container(
       padding: const EdgeInsets.fromLTRB(6, 4, 8, 4),
       decoration: BoxDecoration(
