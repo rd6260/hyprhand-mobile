@@ -172,7 +172,11 @@ void main() {
     await expectLater(
       client.upload(big, 'b.bin'),
       throwsA(
-        isA<ApiException>().having((e) => e.message, 'm', contains('2 MB')),
+        isA<ApiException>().having(
+          (e) => e.message,
+          'm',
+          contains('incomplete'),
+        ),
       ),
     );
     await d.delete(recursive: true);

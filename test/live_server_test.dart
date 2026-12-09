@@ -57,7 +57,7 @@ void main() {
       final f = await File('${d.path}/x').writeAsBytes(List.filled(1500000, 7));
       expect((await c.upload(f, 'x.bin'))['size'], 1500000);
       await f.writeAsBytes(List.filled(3000000, 7));
-      await expectLater(c.upload(f, 'big2.bin'), throwsA(isA<ApiException>()));
+      expect((await c.upload(f, 'big2.bin'))['size'], 3000000); // no 2 MB cap
       await d.delete(recursive: true);
       await bloc.close();
     },

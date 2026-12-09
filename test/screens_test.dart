@@ -17,6 +17,7 @@ import 'package:hyprhand_mobile/blocs/macro_bloc.dart';
 import 'package:hyprhand_mobile/blocs/nav_cubit.dart';
 import 'package:hyprhand_mobile/blocs/notice_cubit.dart';
 import 'package:hyprhand_mobile/blocs/pad_cubit.dart';
+import 'package:hyprhand_mobile/blocs/transfers_cubit.dart';
 import 'package:hyprhand_mobile/blocs/session_bloc.dart';
 import 'package:hyprhand_mobile/blocs/settings_cubit.dart';
 import 'package:hyprhand_mobile/blocs/theme_cubit.dart';
@@ -331,6 +332,7 @@ Future<Rig> mount(
             BlocProvider.value(value: notices),
             BlocProvider(create: (_) => rig.bindings),
             BlocProvider(create: (_) => rig.pad),
+            BlocProvider(create: (c) => TransfersCubit(c.read<Native>())),
             BlocProvider(create: (_) => SessionBloc(HostStore(prefs))),
           ],
           child: PaletteScope(
@@ -780,6 +782,95 @@ void main() {
     await t.pump();
     expect(rig.pad.state.layout, std);
     expect(find.bySemanticsLabel('Left stick'), findsOneWidget);
+    await unmount(t);
+  });
+
+  testWidgets('transfers: progress, pause, resume, and the rig\'s outbox', (
+    t,
+  ) async {
+    final rig = await mount(t, const Size(400, 860));
+    rig.nav.go(DeckPage.files);
+    await t.pump(const Duration(milliseconds: 300));
+    MethodCall last(String m) => rig.native.lastWhere((c) => c.method == m);
+
+    await t.tap(find.text('Send files to the rig'));
+    await t.pump();
+    expect(last('transferPick').arguments, isNull);
+
+    await fromNative(t, 'transfers', '''[
+      {"id":"a1","up":true,"name":"holiday.mp4","size":104857600,
+       "done":52428800,"state":"active","rate":5242880},
+      {"id":"b2","up":false,"name":"notes.pdf","size":2048,"done":512,
+       "state":"paused"},
+      {"id":"c3","up":true,"name":"old.zip","size":10,"done":10,
+       "state":"done","saved":"old-1.zip"},
+      {"id":"d4","up":false,"name":"gone.iso","size":10,"done":0,
+       "state":"failed","error":"No longer on the rig"}
+    ]''');
+    await t.pump();
+    await t.scrollUntilVisible(
+      find.text('gone.iso'),
+      200,
+      scrollable: find.byType(Scrollable).first,
+    );
+    await t.pump();
+    await shoot(t, rig, 'transfers');
+    expect(
+      find.text('50.0 MB of 100.0 MB · 5.0 MB/s · 10s left'),
+      findsOneWidget,
+    );
+    expect(find.text('Paused · 512 B of 2.0 KB'), findsOneWidget);
+    expect(find.text('Sent · saved as old-1.zip'), findsOneWidget);
+    expect(find.text('No longer on the rig'), findsOneWidget);
+
+    await t.tap(find.byTooltip('Pause holiday.mp4'));
+    expect(last('transferPause').arguments, 'a1');
+    await t.tap(find.byTooltip('Resume notes.pdf'));
+    expect(last('transferResume').arguments, 'b2');
+    await t.tap(find.byTooltip('Cancel notes.pdf'));
+    expect(last('transferCancel').arguments, 'b2');
+    // Finished ones have nothing to pause or cancel.
+    expect(find.byTooltip('Cancel old.zip'), findsNothing);
+    await t.scrollUntilVisible(
+      find.text('Clear finished'),
+      100,
+      scrollable: find.byType(Scrollable).first,
+    );
+    await t.tap(find.text('Clear finished'));
+    expect(rig.native.where((c) => c.method == 'transferClear'), hasLength(1));
+
+    await t.ensureVisible(find.byType(Switch));
+    await t.tap(find.byType(Switch));
+    await t.pump();
+    expect(last('transferListen').arguments, isTrue);
+
+    // `hyprhand send` shows up in the deck state: fetch it now, once.
+    Future<void> outbox(List<String> ids) async {
+      // ignore: invalid_use_of_visible_for_testing_member, invalid_use_of_protected_member
+      rig.deck.emit(
+        rig.deck.state.copyWith(
+          frame: DeckFrame.fromJson({
+            'outbox': [
+              for (final i in ids) {'id': i, 'name': '$i.bin', 'size': 1},
+            ],
+          }),
+        ),
+      );
+      await t.pump();
+    }
+
+    // Opening the app checks once (and retries what stalled)…
+    int polls() => rig.native.where((c) => c.method == 'transferPoll').length;
+    expect(polls(), 1);
+    // …then each new send from the rig checks again.
+    await outbox(['x']);
+    expect(polls(), 2);
+    await outbox(['x']);
+    expect(polls(), 2);
+    await outbox(['x', 'y']);
+    expect(polls(), 3);
+    await outbox([]);
+    expect(polls(), 3);
     await unmount(t);
   });
 

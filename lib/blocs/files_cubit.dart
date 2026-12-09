@@ -15,7 +15,6 @@ class FilesState extends Equatable {
     this.grabbing = false,
     this.shot,
     this.shotName = '',
-    this.uploads = const [],
     this.clip,
     this.clipBusy = false,
   });
@@ -23,7 +22,6 @@ class FilesState extends Equatable {
   final bool grabbing, clipBusy;
   final Uint8List? shot;
   final String shotName;
-  final List<UploadItem> uploads;
   final String? clip;
 
   FilesState copyWith({
@@ -31,7 +29,6 @@ class FilesState extends Equatable {
     bool? grabbing,
     Uint8List? shot,
     String? shotName,
-    List<UploadItem>? uploads,
     String? clip,
     bool? clipBusy,
   }) => FilesState(
@@ -39,7 +36,6 @@ class FilesState extends Equatable {
     grabbing: grabbing ?? this.grabbing,
     shot: shot ?? this.shot,
     shotName: shotName ?? this.shotName,
-    uploads: uploads ?? this.uploads,
     clip: clip ?? this.clip,
     clipBusy: clipBusy ?? this.clipBusy,
   );
@@ -49,20 +45,9 @@ class FilesState extends Equatable {
     grabbing,
     identityHashCode(shot),
     shotName,
-    uploads,
     clip,
     clipBusy,
   ];
-}
-
-class UploadItem extends Equatable {
-  const UploadItem(this.file, {this.progress = 0, this.result, this.error});
-  final PickedFile file;
-  final double progress;
-  final String? result, error;
-  bool get done => result != null || error != null;
-  @override
-  List<Object?> get props => [file.path, progress, result, error];
 }
 
 class FilesCubit extends Cubit<FilesState> {
@@ -70,7 +55,6 @@ class FilesCubit extends Cubit<FilesState> {
   final HyprClient _c;
   final Native _native;
   final NoticeCubit _n;
-  bool _uploading = false;
 
   Future<void> loadCameras() async {
     try {
@@ -118,70 +102,6 @@ class FilesCubit extends Cubit<FilesState> {
     await _native.saveImage(s, state.shotName)
         ? _n.info('Saved to Pictures/hyprhand')
         : _n.error("Couldn't save the image");
-  }
-
-  Future<void> pickAndUpload() async {
-    final files = await _native.pickFiles();
-    if (files.isNotEmpty) await upload(files);
-  }
-
-  Future<void> upload(List<PickedFile> files) async {
-    emit(
-      state.copyWith(
-        uploads: [
-          ...state.uploads.where((u) => !u.done),
-          for (final f in files) UploadItem(f),
-        ],
-      ),
-    );
-    if (_uploading) return;
-    _uploading = true;
-    try {
-      while (!isClosed) {
-        final next = state.uploads.where((u) => !u.done).firstOrNull;
-        if (next == null) break;
-        await _uploadOne(next.file);
-      }
-    } finally {
-      _uploading = false;
-    }
-  }
-
-  Future<void> _uploadOne(PickedFile f) async {
-    void set(UploadItem u) {
-      if (isClosed) return;
-      emit(
-        state.copyWith(
-          uploads: [
-            for (final x in state.uploads) x.file.path == f.path ? u : x,
-          ],
-        ),
-      );
-    }
-
-    var shown = 0.0;
-    try {
-      final r = await _c.upload(
-        File(f.path),
-        f.name,
-        onProgress: (p) {
-          if (p - shown > .02) {
-            shown = p;
-            set(UploadItem(f, progress: p));
-          }
-        },
-      );
-      set(UploadItem(f, progress: 1, result: 'saved as ${r['name']}'));
-    } on ApiException catch (e) {
-      set(UploadItem(f, error: e.message));
-    } catch (_) {
-      set(UploadItem(f, error: 'Could not read the file'));
-    }
-    try {
-      await File(f.path).parent.delete(recursive: true);
-    } catch (_) {
-      /* swept by the native side later */
-    }
   }
 
   Future<void> receiveClip() async {

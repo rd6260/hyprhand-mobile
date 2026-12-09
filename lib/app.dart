@@ -5,6 +5,7 @@ import 'package:shared_preferences/shared_preferences.dart';
 
 import 'blocs/bindings_cubit.dart';
 import 'blocs/pad_cubit.dart';
+import 'blocs/transfers_cubit.dart';
 import 'blocs/commands_cubit.dart';
 import 'blocs/deck_bloc.dart';
 import 'blocs/files_cubit.dart';
@@ -46,6 +47,7 @@ class HyprhandApp extends StatelessWidget {
         BlocProvider(create: (_) => ThemeCubit(prefs)),
         BlocProvider(create: (_) => BindingsCubit(prefs)),
         BlocProvider(create: (_) => PadCubit(prefs)),
+        BlocProvider(create: (_) => TransfersCubit(native)),
         BlocProvider(create: (_) => NoticeCubit()),
         BlocProvider(
           lazy: false,

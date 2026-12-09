@@ -407,19 +407,27 @@ class DeckFrame extends Equatable {
     this.audio = const AudioInfo(),
     this.telemetry = const Telemetry(),
     this.sys = const SysInfo(),
+    this.outbox = const [],
   });
   factory DeckFrame.fromJson(Json j) => DeckFrame(
     hypr: HyprInfo.fromJson(_map(j['hypr'])),
     audio: AudioInfo.fromJson(_map(j['audio'])),
     telemetry: Telemetry.fromJson(_map(j['telemetry'])),
     sys: SysInfo.fromJson(_map(j['sysinfo'])),
+    outbox: [
+      for (final o in (j['outbox'] is List ? j['outbox'] as List : const []))
+        if (o is Map) '${o['id']}',
+    ],
   );
   final HyprInfo hypr;
   final AudioInfo audio;
   final Telemetry telemetry;
   final SysInfo sys;
+
+  /// Ids of files the rig has queued for the phone (`hyprhand send`).
+  final List<String> outbox;
   @override
-  List<Object?> get props => [hypr, audio, telemetry, sys];
+  List<Object?> get props => [hypr, audio, telemetry, sys, outbox];
 }
 
 class RigCommand extends Equatable {

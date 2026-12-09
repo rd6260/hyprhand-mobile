@@ -2,6 +2,8 @@ import 'dart:async';
 
 import 'package:flutter/services.dart';
 
+import 'transfers.dart';
+
 class PickedFile {
   const PickedFile(this.path, this.name, this.size);
   factory PickedFile.from(Map m) =>
@@ -38,6 +40,8 @@ class Native {
           _shareReady.add(null);
         case 'shortcut':
           _shortcuts.add(c.arguments as String);
+        case 'transfers':
+          _transfers.add(Transfer.parseList(c.arguments));
       }
     });
   }
@@ -49,6 +53,31 @@ class Native {
   final _power = StreamController<void>.broadcast();
   final _shareReady = StreamController<void>.broadcast();
   final _shortcuts = StreamController<String>.broadcast();
+  final _transfers = StreamController<List<Transfer>>.broadcast();
+
+  /// The transfer list, each time the service changes it.
+  Stream<List<Transfer>> get transfers => _transfers.stream;
+
+  Future<List<Transfer>> transferList() async =>
+      Transfer.parseList(await _try<String>('transfers'));
+
+  /// Picks files and queues them for the rig; returns how many.
+  Future<int> transferPick() async => await _try<int>('transferPick') ?? 0;
+
+  /// Queues files we hold (from a share) for the rig.
+  Future<int> transferSend(List<PickedFile> files) async =>
+      await _try<int>('transferSend', [
+        for (final f in files) {'path': f.path, 'name': f.name},
+      ]) ??
+      0;
+
+  /// Pause, Resume, Cancel (with an id, or all), Clear or Poll.
+  Future<void> transferCommand(String what, [String? id]) =>
+      _try('transfer$what', id);
+
+  Future<bool> transferListening() async =>
+      await _try<bool>('transferListening') ?? false;
+  Future<void> transferListen(bool on) => _try('transferListen', on);
 
   /// (+1 / -1, auto-repeat from holding)
   Stream<(int, bool)> get volumeKeys => _volume.stream;

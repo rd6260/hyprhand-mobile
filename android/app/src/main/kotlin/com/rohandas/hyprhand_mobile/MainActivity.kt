@@ -150,6 +150,14 @@ class MainActivity : FlutterActivity() {
     override fun onUserLeaveHint() { leftByUser = true; super.onUserLeaveHint() }
 
     private var pickResult: MethodChannel.Result? = null
+    private var pickToSend = false
+
+    /** Transfer progress shows in a notification; Android 13 asks once. */
+    private fun askToNotify() {
+        if (Build.VERSION.SDK_INT < 33) return
+        if (checkSelfPermission(android.Manifest.permission.POST_NOTIFICATIONS) == android.content.pm.PackageManager.PERMISSION_GRANTED) return
+        requestPermissions(arrayOf(android.Manifest.permission.POST_NOTIFICATIONS), 7002)
+    }
     private var pendingShare: Intent? = null
     private var pendingShortcut: String? = null
 
@@ -182,6 +190,7 @@ class MainActivity : FlutterActivity() {
 
     override fun configureFlutterEngine(flutterEngine: FlutterEngine) {
         super.configureFlutterEngine(flutterEngine)
+        TransferControl.onChange = { channel?.invokeMethod("transfers", it) }
         channel = MethodChannel(flutterEngine.dartExecutor.binaryMessenger, "hyprhand/native").apply {
             setMethodCallHandler { call, result ->
                 when (call.method) {
@@ -216,6 +225,36 @@ class MainActivity : FlutterActivity() {
                         result.success(null)
                     }
                     "widgetRefresh" -> { CommandsWidget.refresh(this@MainActivity); result.success(null) }
+                    "transferPick" -> pickFiles(result, send = true)
+                    "transferSend" -> {
+                        val files = (call.arguments as List<*>).mapNotNull { it as? Map<*, *> }
+                        io.execute {
+                            val items = files.mapNotNull { m ->
+                                TransferSources.own(this@MainActivity, m["path"] as String, m["name"] as String)
+                            }
+                            TransferService.send(this@MainActivity, items)
+                            ui.post { result.success(items.size) }
+                        }
+                        askToNotify()
+                    }
+                    "transfers" -> io.execute {
+                        val j = TransferStore.json(this@MainActivity)
+                        ui.post { result.success(j) }
+                    }
+                    "transferPause", "transferResume", "transferCancel", "transferClear" -> {
+                        val action = call.method.removePrefix("transfer").lowercase()
+                        val id = call.arguments as String?
+                        io.execute { TransferControl.apply(this@MainActivity, action, id) }
+                        result.success(null)
+                    }
+                    // The app is open: fetch what the rig sent, without a service if there is none.
+                    "transferPoll" -> { io.execute { TransferService.check(this@MainActivity) }; result.success(null) }
+                    "transferListening" -> result.success(TransferService.listening(this@MainActivity))
+                    "transferListen" -> {
+                        TransferService.setListening(this@MainActivity, call.arguments == true)
+                        if (call.arguments == true) askToNotify()
+                        result.success(null)
+                    }
                     "rumble" -> {
                         rumble(call.argument<Int>("amp") ?: 0, call.argument<Int>("ms") ?: 0)
                         result.success(null)
@@ -275,16 +314,19 @@ class MainActivity : FlutterActivity() {
 
     // ── files in ──
 
-    private fun pickFiles(result: MethodChannel.Result) {
-        if (pickResult != null) { result.success(emptyList<Any>()); return }
+    private fun pickFiles(result: MethodChannel.Result, send: Boolean = false) {
+        if (pickResult != null) { result.success(if (send) 0 else emptyList<Any>()); return }
         pickResult = result
+        pickToSend = send
         val i = Intent(Intent.ACTION_OPEN_DOCUMENT).apply {
             addCategory(Intent.CATEGORY_OPENABLE)
             type = "*/*"
             putExtra(Intent.EXTRA_ALLOW_MULTIPLE, true)
+            if (send) addFlags(Intent.FLAG_GRANT_PERSISTABLE_URI_PERMISSION or Intent.FLAG_GRANT_READ_URI_PERMISSION)
         }
         try {
             @Suppress("DEPRECATION") startActivityForResult(i, PICK)
+            if (send) askToNotify()
         } catch (e: Exception) {
             pickResult = null
             result.error("pick", e.message, null)
@@ -298,6 +340,15 @@ class MainActivity : FlutterActivity() {
         val r = pickResult ?: return
         pickResult = null
         val uris = if (resultCode == Activity.RESULT_OK) clipUris(data) else emptyList()
+        if (pickToSend) {
+            // Read in place by the transfer service: no copy, any size.
+            io.execute {
+                val items = TransferSources.picked(this, uris.filter { it.scheme == "content" })
+                TransferService.send(this, items)
+                ui.post { r.success(items.size) }
+            }
+            return
+        }
         copyAll(uris) { r.success(it) }
     }
 
@@ -371,6 +422,7 @@ class MainActivity : FlutterActivity() {
     }
 
     override fun onDestroy() {
+        TransferControl.onChange = null
         unregisterReceiver(screenOff)
         channel?.setMethodCallHandler(null)
         channel = null

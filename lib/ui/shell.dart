@@ -14,6 +14,7 @@ import '../blocs/pad_cubit.dart';
 import '../blocs/session_bloc.dart';
 import '../blocs/settings_cubit.dart';
 import '../blocs/theme_cubit.dart';
+import '../blocs/transfers_cubit.dart';
 import '../data/bindings.dart';
 import '../data/deck_socket.dart';
 import '../data/native.dart';
@@ -154,7 +155,12 @@ class _ShellState extends State<Shell> with WidgetsBindingObserver {
     final files = context.read<FilesCubit>();
     await deckSheet<void>(
       context,
-      _ShareSheet(share: share, files: files, nav: context.read<NavCubit>()),
+      _ShareSheet(
+        share: share,
+        files: files,
+        transfers: context.read<TransfersCubit>(),
+        nav: context.read<NavCubit>(),
+      ),
     );
   }
 
@@ -170,6 +176,13 @@ class _ShellState extends State<Shell> with WidgetsBindingObserver {
         ),
         BlocListener<NavCubit, DeckPage>(listener: (_, _) => _applyKeys()),
         BlocListener<PadCubit, PadPrefs>(listener: (_, _) => _applyKeys()),
+        // `hyprhand send` on the rig: have the service fetch it right away.
+        BlocListener<DeckBloc, DeckState>(
+          listenWhen: (a, b) =>
+              b.frame.outbox.isNotEmpty &&
+              !_sameIds(a.frame.outbox, b.frame.outbox),
+          listener: (c, _) => c.read<TransfersCubit>().poll(),
+        ),
       ],
       child: PopScope(
         canPop: page == DeckPage.deck,
@@ -430,15 +443,20 @@ class _More extends StatelessWidget {
   );
 }
 
+bool _sameIds(List<String> a, List<String> b) =>
+    a.length == b.length && a.toSet().containsAll(b);
+
 class _ShareSheet extends StatelessWidget {
   const _ShareSheet({
     required this.share,
     required this.files,
+    required this.transfers,
     required this.nav,
   });
   final NavCubit nav;
   final SharePayload share;
   final FilesCubit files;
+  final TransfersCubit transfers;
 
   static const _images = ['.png', '.jpg', '.jpeg', '.gif', '.webp'];
 
@@ -499,7 +517,7 @@ class _ShareSheet extends StatelessWidget {
             ),
           btn('Save to ~/hyprhand-drop', Icons.save_alt, () async {
             nav.go(DeckPage.files);
-            await files.upload(share.files);
+            await transfers.send(share.files);
           }, main: !clipImage),
         ],
         if (isUrl)

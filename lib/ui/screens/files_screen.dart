@@ -5,6 +5,8 @@ import 'package:material_ui/material_ui.dart';
 import '../../blocs/deck_bloc.dart';
 import '../../blocs/files_cubit.dart';
 import '../../blocs/notice_cubit.dart';
+import '../../blocs/transfers_cubit.dart';
+import '../../data/transfers.dart';
 import '../palette.dart';
 import '../widgets.dart';
 
@@ -89,25 +91,7 @@ class _FilesScreenState extends State<FilesScreen> {
                 ],
               ),
             ),
-            Panel(
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.stretch,
-                children: [
-                  const SectionLabel('Send files to the rig'),
-                  Text(
-                    'They land in ~/hyprhand-drop.',
-                    style: TextStyle(fontSize: 12, color: p.onVar),
-                  ),
-                  const SizedBox(height: 10),
-                  DeckButton(
-                    'Choose files',
-                    icon: Icons.upload_file,
-                    onTap: cubit.pickAndUpload,
-                  ),
-                  for (final u in s.uploads) _UploadRow(u),
-                ],
-              ),
-            ),
+            const _TransfersPanel(),
             Panel(
               child: Column(
                 crossAxisAlignment: CrossAxisAlignment.stretch,
@@ -198,36 +182,173 @@ class _FilesScreenState extends State<FilesScreen> {
   }
 }
 
-class _UploadRow extends StatelessWidget {
-  const _UploadRow(this.u);
-  final UploadItem u;
+class _TransfersPanel extends StatelessWidget {
+  const _TransfersPanel();
+
   @override
   Widget build(BuildContext context) {
     final p = context.pal;
-    final mb = (u.file.size / 1048576).toStringAsFixed(2);
-    return Padding(
-      padding: const EdgeInsets.only(top: 10),
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: [
-          Text(
-            '${u.file.name} · $mb MB',
-            overflow: TextOverflow.ellipsis,
-            style: const TextStyle(fontSize: 13),
+    final cubit = context.read<TransfersCubit>();
+    return BlocBuilder<TransfersCubit, TransfersState>(
+      builder: (context, s) {
+        final finished = s.items.where((t) => t.finished).length;
+        final paused = s.items.where((t) => t.paused).length;
+        return Panel(
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              const SectionLabel('Transfers'),
+              Text(
+                'Files to the rig land in ~/hyprhand-drop; files from it '
+                '(hyprhand send) in Downloads/hyprhand. Transfers keep going '
+                'with the app closed, and pick up where they broke off.',
+                style: TextStyle(fontSize: 12, color: p.onVar),
+              ),
+              const SizedBox(height: 10),
+              DeckButton(
+                'Send files to the rig',
+                icon: Icons.upload_file,
+                onTap: cubit.pick,
+              ),
+              const SizedBox(height: 6),
+              Row(
+                children: [
+                  Expanded(
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        const Text(
+                          'Receive in background',
+                          style: TextStyle(fontSize: 14),
+                        ),
+                        Text(
+                          'With the app closed, checks the rig for files '
+                          'every 15 minutes',
+                          style: TextStyle(fontSize: 12, color: p.onVar),
+                        ),
+                      ],
+                    ),
+                  ),
+                  Switch(value: s.listening, onChanged: cubit.setListening),
+                ],
+              ),
+              for (final t in s.items.reversed) _TransferRow(t),
+              if (paused > 1 || finished > 0) ...[
+                const SizedBox(height: 10),
+                Row(
+                  children: [
+                    if (paused > 1)
+                      Expanded(
+                        child: DeckButton(
+                          'Resume all',
+                          icon: Icons.play_arrow,
+                          height: 40,
+                          onTap: cubit.resume,
+                        ),
+                      ),
+                    if (paused > 1 && finished > 0) const SizedBox(width: 8),
+                    if (finished > 0)
+                      Expanded(
+                        child: DeckButton(
+                          'Clear finished',
+                          icon: Icons.done_all,
+                          height: 40,
+                          onTap: cubit.clearFinished,
+                        ),
+                      ),
+                  ],
+                ),
+              ],
+            ],
           ),
-          const SizedBox(height: 4),
-          if (u.error != null)
-            Text(
-              u.error!,
-              style: const TextStyle(fontSize: 12, color: Palette.danger),
-            )
-          else if (u.result != null)
-            Text(u.result!, style: TextStyle(fontSize: 12, color: p.primary))
-          else
-            LinearProgressIndicator(
-              value: u.progress == 0 ? null : u.progress,
-              backgroundColor: p.high,
+        );
+      },
+    );
+  }
+}
+
+class _TransferRow extends StatelessWidget {
+  const _TransferRow(this.t);
+  final Transfer t;
+
+  String get _status => switch (t.state) {
+    'done' =>
+      t.up
+          ? 'Sent · saved as ${t.saved ?? t.name}'
+          : 'Saved to Downloads/hyprhand',
+    'failed' => t.error ?? 'Failed',
+    'cancelled' => 'Cancelled',
+    'paused' => 'Paused · ${humanBytes(t.done)} of ${humanBytes(t.size)}',
+    'waiting' => t.error ?? 'Waiting to retry',
+    'queued' => 'Queued',
+    _ => [
+      '${humanBytes(t.done)} of ${humanBytes(t.size)}',
+      if (t.rate > 0) '${humanBytes(t.rate)}/s',
+      if (t.eta != null) '${humanEta(t.eta!)} left',
+    ].join(' · '),
+  };
+
+  @override
+  Widget build(BuildContext context) {
+    final p = context.pal;
+    final cubit = context.read<TransfersCubit>();
+    final bad = t.state == 'failed';
+    Widget btn(String tip, IconData i, VoidCallback f) => IconButton(
+      tooltip: tip,
+      visualDensity: VisualDensity.compact,
+      onPressed: f,
+      icon: Icon(i, size: 20, color: p.onVar),
+    );
+    return Padding(
+      padding: const EdgeInsets.only(top: 12),
+      child: Row(
+        children: [
+          Icon(
+            t.up ? Icons.north_east : Icons.south_west,
+            size: 16,
+            color: t.finished && !bad ? p.primary : p.onVar,
+          ),
+          const SizedBox(width: 8),
+          Expanded(
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Text(
+                  t.name,
+                  overflow: TextOverflow.ellipsis,
+                  style: const TextStyle(fontSize: 13),
+                ),
+                const SizedBox(height: 4),
+                if (!t.finished)
+                  Padding(
+                    padding: const EdgeInsets.only(bottom: 4),
+                    child: LinearProgressIndicator(
+                      value: t.state == 'queued' && t.done == 0
+                          ? null
+                          : t.progress,
+                      backgroundColor: p.high,
+                    ),
+                  ),
+                Text(
+                  _status,
+                  style: TextStyle(
+                    fontSize: 12,
+                    color: bad
+                        ? Palette.danger
+                        : t.state == 'done'
+                        ? p.primary
+                        : p.onVar,
+                  ),
+                ),
+              ],
             ),
+          ),
+          if (t.canPause)
+            btn('Pause ${t.name}', Icons.pause, () => cubit.pause(t.id)),
+          if (t.canResume)
+            btn('Resume ${t.name}', Icons.play_arrow, () => cubit.resume(t.id)),
+          if (!t.finished)
+            btn('Cancel ${t.name}', Icons.close, () => cubit.cancel(t.id)),
         ],
       ),
     );

@@ -43,6 +43,9 @@ Flutter Android client for [hyprhand](../hyprhand), a remote control for a Hyprl
 **Files**
 - Grab a screenshot of a monitor or a webcam frame and save it to the gallery
 - Send files to the rig (they land in `~/hyprhand-drop`), also available from Android's share sheet
+- Receive files the rig sends with `hyprhand send` (saved to `Downloads/hyprhand`)
+- Transfers run in the background with the app closed, have no size limit, and can be paused and resumed from the app or the notification; a dropped connection picks up where it left off
+- Optional *Receive in background*: with the app closed, checks the rig for files every 15 minutes (no notification unless a file is moving)
 - Two-way clipboard
 
 **Modes**: trigger rig-defined modes such as *Focus* or *Movie*

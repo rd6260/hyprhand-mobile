@@ -196,7 +196,7 @@ class HyprClient {
   // ── files ──
 
   /// Streams a file as multipart. Verifies the byte count the server reports:
-  /// stock servers cap bodies at 2 MB and store an empty file with `ok: true`.
+  /// old servers cut bodies short and still answer `ok: true`.
   Future<Json> upload(
     File file,
     String name, {
@@ -238,20 +238,14 @@ class HyprClient {
       final got = j['size'];
       if (got is num && got.toInt() != size) {
         throw ApiException(
-          size > 2000000
-              ? 'Server stored ${got.toInt()} of $size bytes — it limits uploads to 2 MB'
-              : 'Upload incomplete: ${got.toInt()} of $size bytes',
+          'Upload incomplete: the rig stored ${got.toInt()} of $size bytes',
         );
       }
       return j;
     } on TimeoutException {
       throw const ApiException('Upload timed out');
     } on IOException {
-      throw ApiException(
-        size > 2000000
-            ? 'Server closed the upload — it limits bodies to 2 MB'
-            : 'Connection lost while uploading',
-      );
+      throw const ApiException('Connection lost while uploading');
     }
   }
 
